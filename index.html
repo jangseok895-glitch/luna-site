@@ -2146,6 +2146,34 @@ body.pc-view #goPcBtn{
   line-height:1.5;
 }
 
+.board-comment-delete-dialog{
+  box-sizing:border-box;
+  width:min(380px, calc(100% - 32px));
+  padding:22px;
+  border:1px solid #cbd5e1;
+  border-radius:16px;
+  background:#fff;
+  color:#17233a;
+}
+.board-comment-delete-dialog::backdrop{background:rgba(15,23,42,.45);}
+.board-comment-delete-dialog h3{margin:0 0 14px;}
+.board-comment-delete-dialog label{display:block;margin-bottom:6px;}
+.board-comment-delete-dialog input{
+  box-sizing:border-box;
+  width:100%;
+  padding:10px 12px;
+  border:1px solid #cbd5e1;
+  border-radius:8px;
+  font:inherit;
+}
+.board-comment-delete-dialog .board-comment-delete-error{margin:10px 0;color:#b91c1c;}
+.board-comment-delete-dialog .board-comment-delete-actions{
+  display:flex;
+  justify-content:flex-end;
+  gap:8px;
+  margin-top:16px;
+}
+
 .comment-delete-btn{
   width:28px;
   height:28px;
@@ -8410,7 +8438,7 @@ user-select:none;
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
           <button class="btn blue" id="btnOpenScreenshotUpload" type="button">소통방 스크린샷 올리기</button>
           <span id="reqScreenshotFileName" class="team-pending-sub">선택된 사진 없음</span>
-          <input id="reqScreenshotFile" type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" class="hidden">
+          <input id="reqScreenshotFile" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" class="hidden">
         </div>
 
         
@@ -8638,7 +8666,7 @@ user-select:none;
         <input id="boardWriter" class="text sm" placeholder="작성자"/>
         <input id="boardTitleInput" class="text" placeholder="제목"/>
         <textarea id="boardContentInput" class="text board-textarea" placeholder="내용"></textarea>
-        <input id="boardImageInput" type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" multiple/>
+        <input id="boardImageInput" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" multiple/>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <input id="boardPinInput" class="text pin" type="password" maxlength="4" inputmode="numeric" placeholder="비밀번호 4자리"/>
         </div>
@@ -8662,8 +8690,8 @@ user-select:none;
           <select id="eventMember4" class="select" style="width:100%;"><option value="">4번 선수 선택</option></select>
         </div>
         <div style="display:grid;gap:8px;">
-          <label><b>친선에 입장하여 8명 모두가 찍힌 스크린샷 올려주세요</b> <input id="eventShot1" type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png"></label>
-          <label><b>추가 사진등록</b> <input id="eventShot2" type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png"></label>
+          <label><b>친선에 입장하여 8명 모두가 찍힌 스크린샷 올려주세요</b> <input id="eventShot1" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"></label>
+          <label><b>추가 사진등록</b> <input id="eventShot2" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"></label>
           <div style="font-size:13px;color:#64748b;font-weight:800;line-height:1.5;">사진은 자동 압축되어 Supabase DB 용량을 최대한 줄여 저장됩니다.</div>
         </div>
       </div>
@@ -8679,7 +8707,7 @@ user-select:none;
       <input id="eventNoticeAdminPw" class="text pin" type="password" maxlength="4" inputmode="numeric" placeholder="운영진 비번 4자리"/>
       <input id="eventNoticeTitle" class="text" placeholder="공지 제목"/>
       <textarea id="eventNoticeContent" class="text board-textarea" placeholder="이벤트 설명/공지 내용을 입력하세요. 이 글은 EVENT 게시판 맨 위에 고정됩니다."></textarea>
-      <label><b>공지 첨부 이미지 1장</b> <input id="eventNoticeImage" type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png"></label>
+      <label><b>공지 첨부 이미지 1장</b> <input id="eventNoticeImage" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"></label>
       <button class="btn gold" id="btnSaveEventNotice">공지글 올리기</button>
     </div>
     <div id="boardSearchBox" class="board-search-box hidden">
@@ -10953,32 +10981,22 @@ async function syncTeamByNicknameSupabase(nickname, pin5, total, selections){
   return { ok:true, updated:Number(data || 0) };
 }
 
-async function getBoardPostsSupabase(board){
-  const b = String(board || "promo");
-
-  const rows = await sbSelect("board_posts", q =>
-    q.select("id,board,title,content,writer,created_at,views,likes,dislikes,admin_reply,admin_reply_at")
-      .eq("board", b)
-      .order("created_at", { ascending:false })
-      .order("id", { ascending:false })
-  );
-
+async function getBoardPostsSupabase(page, query){
+  const { data, error } = await sb.rpc("luna_traffic_promo_page_v1", { p_page: page, p_query: query });
+  if(error?.code === "PGRST202") throw new Error("게시판 페이지 기능의 Supabase SQL을 먼저 적용해주세요.");
+  if(error) throw error;
   return {
-    posts: rows.map((r, idx) => ({
-      id: r.id,
-      no: r.no || idx + 1,
-      board: r.board,
-      title: r.title || "",
-      content: r.content || "",
-      writer: r.writer || "",
-      createdAt: r.created_at || r.createdAt || "",
-imageUrl: r.image_url || r.imageUrl || "",
-imageUrls: r.image_urls || [],
-views: Number(r.views || 0),
-likes: Number(r.likes || 0),
-dislikes: Number(r.dislikes || 0),
-adminReply: r.admin_reply || r.adminReply || "",
-      adminReplyAt: r.admin_reply_at || r.adminReplyAt || ""
+    page: Number(data.page),
+    total: Number(data.total),
+    posts: data.posts.map(row => ({
+      id: row.id,
+      no: row.no,
+      title: row.title || "",
+      writer: row.writer || "",
+      createdAt: row.created_at || "",
+      views: Number(row.views || 0),
+      likes: Number(row.likes || 0),
+      dislikes: Number(row.dislikes || 0)
     }))
   };
 }
@@ -11352,7 +11370,7 @@ async function addAdminReplyToBoardSupabase(id, pin, reply) {
     if(name === "getTeamMemberProfile") return await getTeamMemberProfileSupabase(...args);
     if(name === "searchTeamMembers") return await searchTeamMembersSupabase(...args);
     if(name === "deleteTeamMember") return await deleteTeamMemberSupabase(...args);
-    if(name === "getBoardPosts") return args[0] === "event" ? await getEventPostsSupabase(...args) : await getBoardPostsSupabase(...args);
+    if(name === "getBoardPosts") return await getEventPostsSupabase();
     if(name === "getEventPostDetail") return await getEventPostDetailSupabase(...args);
     if(name === "addBoardPost") return args[0] === "event" ? await addEventPostSupabase(args[1]) : await addBoardPostSupabase(...args);
     if(name === "increaseBoardView") return CURRENT_BOARD === "event" ? await increaseEventViewSupabase(...args) : await increaseBoardViewSupabase(...args);
@@ -11589,6 +11607,11 @@ let CURRENT_BOARD = "";
 let CURRENT_BOARD_POSTS = [];
 let CURRENT_BOARD_PAGE = 1;
 const EVENT_POSTS_PER_PAGE = 13;
+const PROMO_POSTS_PER_PAGE = 13;
+let currentPromoQuery = "";
+let currentPromoTotal = 0;
+let promoPageRequest = 0;
+const promoPageCache = new Map();
 
 /* ===== 게시판 / 이벤트대회 화면 전환 ===== */
 function updateEventShotLabels(){
@@ -12680,6 +12703,12 @@ function showBoard(board){
     if(writer) writer.classList.remove("hidden");
     if(pin) pin.placeholder = "비밀번호 4자리";
 
+    if(board === "promo"){
+      currentPromoQuery = document.getElementById("boardSearchInput")?.value.trim() || "";
+      void loadPromoBoardPosts();
+      return;
+    }
+
     const hasFreshCache =
       BOARD_CACHE[board] &&
       Array.isArray(BOARD_CACHE[board]) &&
@@ -12695,7 +12724,7 @@ function showBoard(board){
       list.innerHTML = `<div class="board-inline-loading" style="padding:18px;text-align:center;font-weight:900;color:#2563eb;">게시글을 불러오는 중입니다.</div>`;
     }
 
-    loadBoardPosts({ silent:board==="promo" });
+    loadBoardPosts({ silent:false });
     return;
   }
 }
@@ -13237,8 +13266,50 @@ function updateTournamentPoster(){
 }
 
 /* ===== 게시글 불러오기 ===== */
+async function loadPromoBoardPosts({ refresh = false } = {}) {
+  const page = CURRENT_BOARD_PAGE;
+  const query = currentPromoQuery;
+  const key = JSON.stringify([page, query]);
+  const request = ++promoPageRequest;
+  ++boardRenderVersion;
+  const list = document.getElementById("boardList");
+  if(refresh) promoPageCache.clear();
+  const cached = promoPageCache.get(key);
+
+  function apply(result) {
+    CURRENT_BOARD_PAGE = result.page;
+    currentPromoTotal = result.total;
+    CURRENT_BOARD_POSTS = result.posts;
+    void renderBoardList();
+  }
+
+  if(cached && cached.expires > Date.now()){
+    apply(cached.result);
+    return;
+  }
+
+  CURRENT_BOARD_POSTS = [];
+  list.innerHTML = '<div class="board-inline-loading">게시글을 불러오는 중입니다.</div>';
+  try {
+    const result = await getBoardPostsSupabase(page, query);
+    if(request !== promoPageRequest || CURRENT_BOARD !== "promo") return;
+    if(promoPageCache.size >= 12) promoPageCache.delete(promoPageCache.keys().next().value);
+    promoPageCache.set(JSON.stringify([result.page, query]), {
+      result, expires: Date.now() + BOARD_CACHE_MAX_AGE
+    });
+    apply(result);
+  } catch(error) {
+    if(request !== promoPageRequest || CURRENT_BOARD !== "promo") return;
+    if(cached) apply(cached.result);
+    else list.innerHTML = '<div class="board-title-item">게시글을 불러오지 못했습니다.</div>';
+    toast(error.message || "게시글 불러오기 실패");
+  }
+}
+
 function loadBoardPosts(options = {}) {
   const board = CURRENT_BOARD;
+  if(board === "promo") return loadPromoBoardPosts({ refresh:!("silent" in options) });
+  if(board !== "event") return;
   const silent = options.silent === true;
   // 저장·삭제 후에는 목록을 새로 읽고 이전 응답은 반영하지 않는다.
   if ("silent" in options && boardRequests.has(board)) return;
@@ -13382,7 +13453,7 @@ async function renderBoardList(){
 
   let posts = CURRENT_BOARD_POSTS || [];
 
-  if(keyword){
+  if(keyword && board !== "promo"){
     posts = posts.filter(p => {
       const title = String(p.title || "").toLowerCase();
       const content = String(p.content || "").toLowerCase();
@@ -13406,7 +13477,9 @@ async function renderBoardList(){
   const isEvent = CURRENT_BOARD === "event";
 
   let visiblePosts = posts;
-  let paginationHtml = "";
+  let paginationHtml = isPromo
+    ? makeBoardPaginationHtml(Math.ceil(currentPromoTotal / PROMO_POSTS_PER_PAGE))
+    : "";
 
   if(isEvent){
     const noticePosts = posts.filter(p => p.isNotice);
@@ -13449,7 +13522,8 @@ async function renderBoardList(){
 
     ${visiblePosts.map((p) => {
       const realIdx = CURRENT_BOARD_POSTS.indexOf(p);
-      const originalNo = CURRENT_BOARD_POSTS.filter(x => !x.isNotice).length - CURRENT_BOARD_POSTS.filter((x, i) => !x.isNotice && i < realIdx).length;
+      const originalNo = isPromo ? p.no : CURRENT_BOARD_POSTS.filter(x => !x.isNotice).length -
+        CURRENT_BOARD_POSTS.filter((x, i) => !x.isNotice && i < realIdx).length;
       const commentCount = commentCountMap[p.id] || 0;
       const commentBadge = commentCount > 0
         ? ` <span style="color:#ef4444;font-weight:900;">[${commentCount}]</span>`
@@ -13478,22 +13552,36 @@ isPromo
 }
 
 function makeBoardPaginationHtml(totalPages){
-  if(CURRENT_BOARD !== "event" || totalPages <= 1) return "";
-
-  let buttons = "";
-  for(let i = 1; i <= totalPages; i++){
-    buttons += `<button type="button" class="board-page-btn ${i === CURRENT_BOARD_PAGE ? "active" : ""}" onclick="setEventBoardPage(${i})">${i}</button>`;
-  }
-
-  return `<div class="board-pagination">${buttons}</div>`;
+  if(totalPages <= 1) return "";
+  const current = CURRENT_BOARD_PAGE;
+  const pages = [...new Set([1, current - 2, current - 1, current, current + 1, current + 2, totalPages])]
+    .filter(page => page >= 1 && page <= totalPages).sort((a, b) => a - b);
+  const buttons = pages.map((page, index) => {
+    const gap = index > 0 && page - pages[index - 1] > 1 ? '<span aria-hidden="true">…</span>' : '';
+    const active = page === current;
+    return gap + '<button type="button" class="board-page-btn' + (active ? ' active' : '') + '"' +
+      (active ? ' aria-current="page"' : '') + ' onclick="setBoardPage(' + page + ')">' + page + '</button>';
+  }).join("");
+  return '<div class="board-pagination">' + buttons + '</div>';
 }
 
-function setEventBoardPage(page){
-  CURRENT_BOARD_PAGE = Number(page) || 1;
-  renderBoardList();
+function setBoardPage(page){
+  if(page === CURRENT_BOARD_PAGE) return;
+  CURRENT_BOARD_PAGE = page;
+  if(CURRENT_BOARD === "promo") void loadPromoBoardPosts();
+  else void renderBoardList();
   document.getElementById("boardList")?.scrollIntoView({behavior:"smooth", block:"start"});
 }
 
+function submitBoardSearch(){
+  CURRENT_BOARD_PAGE = 1;
+  if(CURRENT_BOARD === "promo"){
+    currentPromoQuery = document.getElementById("boardSearchInput")?.value.trim() || "";
+    void loadPromoBoardPosts();
+  }else{
+    void renderBoardList();
+  }
+}
 
   function openImagePopup(src){
   const popup = document.getElementById("imagePopup");
@@ -13526,11 +13614,23 @@ function openBoardPost(idx){
   if(!post)return;
   if(CURRENT_BOARD==="promo"&&!post.imagesLoaded){
     const marker=list.firstElementChild;
-    sbSelect("board_posts",q=>q.select("image_url,image_urls").eq("id",post.id).limit(1)).then(rows=>{
+    sbSelect("board_posts",q=>q.select("content,admin_reply,admin_reply_at,image_url,image_urls").eq("id",post.id).limit(1)).then(rows=>{
       if(marker!==list.firstElementChild||CURRENT_BOARD_POSTS[idx]!==post)return;
-      post.imageUrl=rows[0]?.image_url||"";post.imageUrls=rows[0]?.image_urls||[];post.imagesLoaded=true;
+      if(!rows.length) throw new Error("게시글을 찾을 수 없습니다.");
+      post.content = rows[0].content || "";
+      post.adminReply = rows[0].admin_reply || "";
+      post.adminReplyAt = rows[0].admin_reply_at || "";
+      post.imageUrl = rows[0]?.image_url || "";
+      post.imageUrls = Array.isArray(rows[0]?.image_urls) ? rows[0].image_urls : [];
+      if(post.imageUrl && post.imageUrls.length) post.imageUrls[0] = post.imageUrl;
+      post.imagesLoaded = true;
       renderBoardPostContent(idx);
-    }).catch(()=>{if(marker===list.firstElementChild){renderBoardPostContent(idx);toast("첨부 이미지 조회 실패")}});return;
+    }).catch(error=>{
+      if(marker!==list.firstElementChild || CURRENT_BOARD_POSTS[idx]!==post) return;
+      void renderBoardList();
+      toast(error.message || "게시글 상세 조회 실패");
+    });
+    return;
   }
   renderBoardPostContent(idx);
 }
@@ -13744,8 +13844,7 @@ async function voteBoardPost(postId, type, idx){
 document.addEventListener("keydown", function(e){
   if(e.target && e.target.id === "boardSearchInput" && e.key === "Enter"){
     e.preventDefault();
-    CURRENT_BOARD_PAGE = 1;
-    renderBoardList();
+    submitBoardSearch();
   }
 });
 
@@ -13859,8 +13958,12 @@ document.addEventListener("click", async function(e){
     const noticeFile = document.getElementById("eventNoticeImage")?.files?.[0];
     let image = null;
     if(noticeFile){
-      if(!["image/jpeg","image/png"].includes(noticeFile.type)){ toast("공지 이미지는 JPG 또는 PNG만 가능합니다."); return; }
-      image = await fileToBase64Data(noticeFile);
+      try {
+        image = await fileToBase64Data(noticeFile, BOARD_WEBP_UPLOAD);
+      } catch(error) {
+        toast(error.message || "공지 첨부 이미지를 처리하지 못했습니다.");
+        return;
+      }
     }
     showLoading("운영진 공지글 등록 중입니다");
     google.script.run
@@ -13905,9 +14008,13 @@ document.addEventListener("click", async function(e){
       const f = document.getElementById("eventShot1").files?.[0];
       const f2 = document.getElementById("eventShot2")?.files?.[0];
       if(!f){ alert("친선 스크린샷 1장을 올려주세요."); return; }
-      for(const file of [f, f2].filter(Boolean)){
-        if(!["image/jpeg","image/png"].includes(file.type)){ toast("JPG 또는 PNG 파일만 업로드할 수 있습니다."); return; }
-        images.push(await fileToBase64Data(file));
+      try {
+        for(const file of [f, f2].filter(Boolean)){
+          images.push(await fileToBase64Data(file, TEAM_EVIDENCE_WEBP_UPLOAD));
+        }
+      } catch(error) {
+        toast(error.message || "대회 사진을 처리하지 못했습니다.");
+        return;
       }
       showLoading("이벤트 참여글 등록 중입니다");
       google.script.run
@@ -13936,27 +14043,30 @@ document.addEventListener("click", async function(e){
     const files = Array.from(imageInput.files || []);
 
     if(files.length > 3){
-      alert("사진은 최대 3장까지만 업로드할 수 있습니다.");
+      toast("사진은 최대 3장까지만 업로드할 수 있습니다.");
+      return;
+    }
+    if(writeBtn.disabled) return;
+
+    const board = CURRENT_BOARD;
+    const imageDataList = [];
+    writeBtn.disabled = true;
+    showLoading("게시글 등록 중입니다");
+
+    try {
+      for(const file of files){
+        imageDataList.push(await fileToBase64Data(file, BOARD_WEBP_UPLOAD));
+      }
+    } catch(error) {
+      writeBtn.disabled = false;
+      hideLoading();
+      toast(error.message || "첨부 사진을 처리하지 못했습니다.");
       return;
     }
 
-    let imageDataList = [];
-
-    for(const file of files){
-      const allowedTypes = ["image/jpeg", "image/png"];
-
-      if(!allowedTypes.includes(file.type)){
-        toast("JPG 또는 PNG 파일만 업로드할 수 있습니다.");
-        return;
-      }
-
-      imageDataList.push(await fileToBase64Data(file));
-    }
-
-    showLoading("게시글 등록 중입니다");
-
     google.script.run
       .withSuccessHandler(() => {
+        writeBtn.disabled = false;
         hideLoading();
         toast("작성 완료");
 
@@ -13971,23 +14081,88 @@ document.addEventListener("click", async function(e){
         loadBoardPosts();
       })
       .withFailureHandler(e => {
+        writeBtn.disabled = false;
         hideLoading();
         toast(e.message || "작성 실패");
       })
-      .addBoardPost(CURRENT_BOARD, title, content, writer, pin, imageDataList);
+      .addBoardPost(board, title, content, writer, pin, imageDataList);
 
     return;
   }
 });
 
-async function fileToBase64Data(file){
-  const allowedTypes = ["image/jpeg", "image/png"];
+const WEBP_UPLOAD_TYPES = ["image/jpeg", "image/png", "image/webp"];
+const BOARD_WEBP_UPLOAD = {
+  maxEdge: 1600, targetBytes: 350 * 1024, qualities: [0.82, 0.74, 0.68, 0.62]
+};
+const TEAM_EVIDENCE_WEBP_UPLOAD = {
+  maxEdge: 1920, targetBytes: 500 * 1024, qualities: [0.90, 0.86, 0.82, 0.78]
+};
 
-  if(!allowedTypes.includes(file.type)){
+async function compressWebPUpload(file, { maxEdge, targetBytes, qualities }) {
+  if(!WEBP_UPLOAD_TYPES.includes(file.type)){
+    throw new Error("JPG·PNG·WebP 사진을 올려주세요.");
+  }
+
+  const image = new Image();
+  const sourceUrl = URL.createObjectURL(file);
+  try {
+    await new Promise((resolve, reject) => {
+      image.onload = resolve;
+      image.onerror = () => reject(new Error("이미지 파일을 읽지 못했습니다."));
+      image.src = sourceUrl;
+    });
+
+    const width = image.naturalWidth;
+    const height = image.naturalHeight;
+    if(!width || !height) throw new Error("이미지의 해상도를 확인할 수 없습니다.");
+    const scale = Math.min(1, maxEdge / Math.max(width, height));
+    if(file.type === "image/webp" && scale === 1 && file.size <= targetBytes) return file;
+
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const context = canvas.getContext("2d");
+    if(!context) throw new Error("이미지 압축을 시작할 수 없습니다.");
+    context.imageSmoothingQuality = "high";
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+
+    function encode(type, quality) {
+      return new Promise(resolve => canvas.toBlob(resolve, type, quality));
+    }
+
+    let type = "image/webp";
+    let bestBlob = null;
+    for(const quality of qualities) {
+      let blob = await encode(type, quality);
+      if(type === "image/webp" && blob?.type !== type) {
+        type = "image/jpeg";
+        context.globalCompositeOperation = "destination-over";
+        context.fillStyle = "#fff";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        blob = await encode(type, quality);
+      }
+      if(blob?.type !== type || !blob.size) throw new Error("이미지를 압축하지 못했습니다.");
+      if(!bestBlob || blob.size < bestBlob.size) bestBlob = blob;
+      if(blob.size <= targetBytes) break;
+    }
+
+    if(file.type === "image/webp" && scale === 1 && file.size <= bestBlob.size) return file;
+    const extension = bestBlob.type === "image/webp" ? "webp" : "jpg";
+    return new File([bestBlob], file.name.replace(/\.[^/.]+$/, "") + "." + extension, { type: bestBlob.type });
+  } finally {
+    URL.revokeObjectURL(sourceUrl);
+  }
+}
+
+async function fileToBase64Data(file, webpPreset){
+  if(!webpPreset && !["image/jpeg", "image/png"].includes(file.type)){
     throw new Error("JPG 또는 PNG 파일만 업로드할 수 있습니다.");
   }
 
-  const compressedFile = await compressImageForSupabase(file);
+  const compressedFile = webpPreset
+    ? await compressWebPUpload(file, webpPreset)
+    : await compressImageForSupabase(file);
 
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -14116,10 +14291,10 @@ function openBoardEditForm(idx, pin){
       <textarea id="editBoardContent" class="text board-textarea" placeholder="내용">${esc(p.content || "")}</textarea>
 
       <div style="font-size:13px;color:#64748b;font-weight:800;">
-        새 JPG 파일을 선택하면 기존 이미지가 새 이미지로 변경됩니다.
+        새 JPG·PNG·WebP 파일을 선택하면 첫 번째 첨부 이미지가 교체됩니다.
       </div>
 
-      <input id="editBoardImage" type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png"/>
+      <input id="editBoardImage" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"/>
 
       ${p.imageUrl ? `<img class="board-post-img" src="${esc(p.imageUrl)}" alt="기존 이미지">` : ""}
 
@@ -14138,31 +14313,33 @@ async function submitBoardEdit(id, pin){
   const writer = document.getElementById("editBoardWriter").value.trim();
   const file = document.getElementById("editBoardImage").files[0];
 
-  let imageData = null;
-
-  if(file){
-    const allowedTypes = ["image/jpeg", "image/png"];
-
-    if(!allowedTypes.includes(file.type)){
-      toast("JPG 또는 PNG 파일만 업로드할 수 있습니다.");
-      return;
-    }
-
-    imageData = await fileToBase64Data(file);
-  }
-
+  const button = document.getElementById("submitBoardEditBtn");
+  if(button.disabled) return;
+  button.disabled = true;
   showLoading("게시글 수정 중입니다");
+
+  let imageData = null;
+  try {
+    if(file) imageData = await fileToBase64Data(file, BOARD_WEBP_UPLOAD);
+  } catch(error) {
+    button.disabled = false;
+    hideLoading();
+    toast(error.message || "첨부 사진을 처리하지 못했습니다.");
+    return;
+  }
 
   google.script.run
     .withSuccessHandler(() => {
+      button.disabled = false;
       hideLoading();
       toast("수정 완료");
       loadBoardPosts();
     })
-.withFailureHandler(e => {
-  hideLoading();
-  alert(e?.message || "비번이 틀렸습니다");
-})
+    .withFailureHandler(error => {
+      button.disabled = false;
+      hideLoading();
+      toast(error?.message || "게시글 수정에 실패했습니다.");
+    })
     .updateBoardPost(id, title, content, writer, pin, imageData);
 }
 
@@ -14263,23 +14440,18 @@ function linkifyText(text){
 document.addEventListener("click", function(e){
   if(e.target.closest("#btnBoardSearch")){
     e.preventDefault();
-    CURRENT_BOARD_PAGE = 1;
-    renderBoardList();
+    submitBoardSearch();
   }
 
   if(e.target.closest("#btnBoardSearchReset")){
     e.preventDefault();
     const input = document.getElementById("boardSearchInput");
     if(input) input.value = "";
-    CURRENT_BOARD_PAGE = 1;
-    renderBoardList();
+    submitBoardSearch();
   }
 });
 
 /* ===== 단체 등록요청 / 운영진 승인 ===== */
-let TEAM_REQUEST_SCREENSHOT_DATA = "";
-let TEAM_REQUEST_SCREENSHOT_NAME = "";
-
 function getTeamRequestName(){
   const type = String(document.getElementById("reqTeamType")?.value || "club").trim();
   let rawName = String(document.getElementById("reqTeamRawName")?.value || "").trim();
@@ -14339,23 +14511,26 @@ function fileToDataUrl(file){
   });
 }
 
-async function handleTeamScreenshotFile(file){
-  if(!file) return;
-  if(!/^image\/(jpeg|png)$/.test(file.type)){
-    alert("JPG 또는 PNG 사진만 업로드할 수 있습니다.");
-    return;
+function validateTeamScreenshotFile(file) {
+  if(!file) throw new Error("소통방 스크린샷을 올려주세요.");
+  if(!WEBP_UPLOAD_TYPES.includes(file.type)) throw new Error("JPG·PNG·WebP 사진을 올려주세요.");
+  if(file.size > 5 * 1024 * 1024) throw new Error("사진 용량은 5MB 이하로 올려주세요.");
+}
+
+function handleTeamScreenshotFile(input) {
+  const file = input.files?.[0];
+  if(file) {
+    try {
+      validateTeamScreenshotFile(file);
+    } catch(error) {
+      input.value = "";
+      toast(error.message);
+    }
   }
-  if(file.size > 5 * 1024 * 1024){
-    alert("사진 용량은 5MB 이하로 올려주세요.");
-    return;
-  }
-  TEAM_REQUEST_SCREENSHOT_DATA = await fileToDataUrl(file);
-  TEAM_REQUEST_SCREENSHOT_NAME = file.name || "소통방 스크린샷";
+  const selectedFile = input.files?.[0];
   const label = document.getElementById("reqScreenshotFileName");
-  if(label){
-    label.textContent = "선택됨: " + TEAM_REQUEST_SCREENSHOT_NAME;
-    label.classList.add("team-file-ok");
-  }
+  label.textContent = selectedFile ? "선택됨: " + selectedFile.name : "선택된 사진 없음";
+  label.classList.toggle("team-file-ok", Boolean(selectedFile));
 }
 
 async function viewTeamRequestPhotoById(requestId){
@@ -14450,29 +14625,34 @@ const leader = esc(r.leader_name || "");
 }
 
 async function submitTeamRequest(){
+  const button = document.getElementById("btnSubmitTeamRequest");
+  if(button.disabled) return;
+  button.disabled = true;
+  showLoading("단체 등록요청을 처리하는 중입니다");
+
   try{
     await ensureTeamRequestTableReady();
-const teamName = getTeamRequestName();
-const leaderName = String(document.getElementById("reqTeamLeaderName")?.value || "").trim();
-const pw = String(document.getElementById("reqTeamPw")?.value || "").trim();
+    const teamName = getTeamRequestName();
+    const leaderName = String(document.getElementById("reqTeamLeaderName")?.value || "").trim();
+    const pw = String(document.getElementById("reqTeamPw")?.value || "").trim();
+    const leaderLink = document.getElementById("reqLeaderLink").value.trim();
+    const fileInput = document.getElementById("reqScreenshotFile");
+    const file = fileInput.files?.[0];
 
-const leaderLink=document.getElementById('reqLeaderLink').value.trim();
-if(!/^https:\/\/(open|pf|qr)\.kakao\.com\/[^\s]+$/.test(leaderLink))throw new Error('대표자의 카카오톡 개인톡 링크를 입력해주세요.');
-if(!leaderName) throw new Error("단체대표 아이디를 입력해주세요.");
-    const screenshotData = String(TEAM_REQUEST_SCREENSHOT_DATA || "").trim();
-
-    if(!/^\d{4}$/.test(pw)) throw new Error("비밀번호는 숫자 4자리로 입력해주세요.");
-
-
-    if(!screenshotData){
-      throw new Error("소통방 스크린샷을 올려주세요.");
+    if(!/^https:\/\/(open|pf|qr)\.kakao\.com\/[^\s]+$/.test(leaderLink)) {
+      throw new Error("대표자의 카카오톡 개인톡 링크를 입력해주세요.");
     }
+    if(!leaderName) throw new Error("단체대표 아이디를 입력해주세요.");
+    if(!/^\d{4}$/.test(pw)) throw new Error("비밀번호는 숫자 4자리로 입력해주세요.");
+    validateTeamScreenshotFile(file);
 
     const exists = await sbSelect("team_register_requests", q =>
       q.select("id").eq("team_name", teamName).eq("status", "대기").limit(1)
     );
     if(exists.length) throw new Error("이미 등록요청중인 단체입니다.");
 
+    const compressedFile = await compressWebPUpload(file, TEAM_EVIDENCE_WEBP_UPLOAD);
+    const screenshotData = await fileToDataUrl(compressedFile);
     const { error } = await sb.from("team_register_requests").insert({
       team_name: teamName,
  leader_name: leaderName, leader_kakao: leaderLink,
@@ -14485,22 +14665,16 @@ if(!leaderName) throw new Error("단체대표 아이디를 입력해주세요.")
     document.getElementById("reqTeamType").value = "club";
     document.getElementById("reqTeamRawName").value = ""; document.getElementById("reqLeaderLink").value=""; document.getElementById("reqTeamLeaderName").value="";
     document.getElementById("reqTeamPw").value = "";
-    TEAM_REQUEST_SCREENSHOT_DATA = "";
-    TEAM_REQUEST_SCREENSHOT_NAME = "";
-    const fileInput = document.getElementById("reqScreenshotFile");
-    if(fileInput) fileInput.value = "";
-    const fileLabel = document.getElementById("reqScreenshotFileName");
-    if(fileLabel){
-      fileLabel.textContent = "선택된 사진 없음";
-      fileLabel.classList.remove("team-file-ok");
-    }
+    fileInput.value = "";
+    handleTeamScreenshotFile(fileInput);
 
-
-    alert("등록요청이 완료되었습니다");
+    toast("등록요청이 완료되었습니다");
     await loadTeamRequests();
-  }catch(e){
-    console.error(e);
-    alert(e.message || "등록요청 실패");
+  }catch(error){
+    toast(error.message || "등록요청 실패");
+  }finally{
+    button.disabled = false;
+    hideLoading();
   }
 }
 
@@ -14670,7 +14844,7 @@ if(deleteBtn){
 
 document.getElementById("reqScreenshotFile")?.addEventListener("change", function(){
 
-  handleTeamScreenshotFile(this.files && this.files[0]);
+  handleTeamScreenshotFile(this);
 });
 
 // 군실명제 탭 진입 전에도 요청 숫자만 미리 갱신
@@ -14985,11 +15159,14 @@ async function loadBoardComments(postId){
     <div class="comment-item">
       <div class="comment-meta" style="display:flex;justify-content:space-between;gap:8px;align-items:center;">
         <span>${esc(c.writer || "익명")} · ${esc(formatBoardDate(c.created_at))}</span>
-        <button type="button" class="comment-delete-btn" onclick="deleteBoardComment('${c.id}', '${postId}')">X</button>
+        <button type="button" class="comment-delete-btn" data-comment-id="${esc(c.id)}" aria-label="댓글 삭제">×</button>
       </div>
       <div class="comment-content">${linkifyText(c.content || "")}</div>
     </div>
   `).join("");
+  box.querySelectorAll(".comment-delete-btn").forEach(button => {
+    button.addEventListener("click", () => deleteBoardComment(button.dataset.commentId, postId));
+  });
 }
 
 async function addBoardComment(postId){
@@ -15032,30 +15209,88 @@ async function addBoardComment(postId){
   await loadBoardComments(postId);
 }
 
-async function deleteBoardComment(commentId, postId) {
-  const input = prompt("댓글 비밀번호 또는 운영진 비밀번호를 입력하세요.");
-  if (input === null || !input.trim()) return;
-  if (!confirm("댓글을 삭제하시겠습니까?")) return;
-  try {
-    const { data, error } = await sb.rpc("luna_traffic_board_comment_delete_secure", {
-      p_id: String(commentId), p_post_id: String(postId), p_secret: input.trim()
-    });
-    if (error) {
-      if (error.code === "PGRST202" || error.code === "42883") {
-        throw new Error("게시판 보안 업데이트가 필요합니다. 운영진에게 문의해주세요.");
-      }
-      throw error;
-    }
-    if (data !== true) {
-      alert("비밀번호 또는 권한을 확인해주세요. 시도가 많으면 잠시 후 다시 시도해주세요.");
+function deleteBoardComment(commentId, postId) {
+  if (document.getElementById("boardCommentDeleteDialog")) return;
+
+  const dialog = document.createElement("dialog");
+  dialog.id = "boardCommentDeleteDialog";
+  dialog.className = "board-comment-delete-dialog";
+  dialog.setAttribute("aria-labelledby", "boardCommentDeleteTitle");
+  dialog.innerHTML = `
+    <form>
+      <h3 id="boardCommentDeleteTitle">댓글 삭제</h3>
+      <label for="boardCommentDeleteSecret">댓글 비밀번호 또는 운영진 비밀번호</label>
+      <input id="boardCommentDeleteSecret" type="password" autocomplete="off" maxlength="128" required autofocus>
+      <p class="board-comment-delete-error" role="alert" hidden></p>
+      <div class="board-comment-delete-actions">
+        <button type="button" class="btn">취소</button>
+        <button type="submit" class="btn gold">삭제</button>
+      </div>
+    </form>`;
+
+  const form = dialog.querySelector("form");
+  const input = dialog.querySelector("input");
+  const message = dialog.querySelector("[role=alert]");
+  const cancelButton = dialog.querySelector("button[type=button]");
+  const deleteButton = dialog.querySelector("button[type=submit]");
+
+  function showError(text) {
+    message.textContent = text;
+    message.hidden = false;
+    input.focus();
+  }
+
+  dialog.addEventListener("close", () => dialog.remove(), { once: true });
+  dialog.addEventListener("cancel", event => {
+    if (deleteButton.disabled) event.preventDefault();
+  });
+  cancelButton.addEventListener("click", () => dialog.close());
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (deleteButton.disabled) return;
+
+    const secret = input.value.trim();
+    if (!secret) {
+      showError("비밀번호를 입력해주세요.");
       return;
     }
+
+    deleteButton.disabled = true;
+    cancelButton.disabled = true;
+    message.hidden = true;
+    try {
+      const { data, error } = await sb.rpc("luna_traffic_board_comment_delete_secure", {
+        p_id: String(commentId), p_post_id: String(postId), p_secret: secret
+      });
+      if (error?.code === "PGRST202" || error?.code === "42883") {
+        showError("게시판 보안 업데이트가 필요합니다. 운영진에게 문의해주세요.");
+        return;
+      }
+      if (error) throw error;
+      if (data !== true) {
+        showError("비밀번호 또는 권한을 확인해주세요. 시도가 많으면 잠시 후 다시 시도해주세요.");
+        return;
+      }
+    } catch {
+      showError("댓글 삭제에 실패했습니다. 잠시 후 다시 시도해주세요.");
+      return;
+    } finally {
+      deleteButton.disabled = false;
+      cancelButton.disabled = false;
+    }
+
     boardCommentCache.clear();
-    alert("댓글 삭제 완료");
-    await loadBoardComments(postId);
-  } catch (error) {
-    alert(error.message || "댓글 삭제에 실패했습니다.");
-  }
+    dialog.close();
+    toast("댓글을 삭제했습니다.");
+    try {
+      await loadBoardComments(postId);
+    } catch {
+      toast("댓글은 삭제되었습니다. 다시 열어 댓글 목록을 확인해주세요.");
+    }
+  });
+
+  document.body.append(dialog);
+  dialog.showModal();
 }
 
 function getBoardCommentCountMap(postIds) {
@@ -15552,23 +15787,6 @@ function closeRankGraphPopup(){
   document.getElementById("rankGraphPopup").classList.add("hidden");
 }
 
-const RANK_POWER_SCORE = {
-  "프로":10,
-  "강주력":9,
-  "주력":8,
-  "1군":7,
-  "2군":6,
-  "3군":5,
-  "4군":4,
-  "5군":3,
-  "6군":2
-};
-
-function userKey(row){
-  // 보안상 pin5를 조회하지 않습니다. 그래프 중복 판별은 닉네임 기준으로 처리합니다.
-  return String(row.nickname || "").trim();
-}
-
 let graphAnimId = null;
 
 function drawSimpleBarChart(canvasId, titleData, color){
@@ -15684,307 +15902,6 @@ function drawSimpleBarChart(canvasId, titleData, color){
 
   requestAnimationFrame(frame);
 }
-function top10ClubRegisterRate(teamRows){
-  const counts = {};
-
-  teamRows.forEach(r => {
-    const team = String(r.team_name || "").trim();
-    const key = team + "_" + userKey(r);
-    if(!team || key.endsWith("_")) return;
-
-    if(!counts[team]) counts[team] = new Set();
-    counts[team].add(userKey(r));
-  });
-
-  return Object.entries(counts)
-    .map(([team, set]) => {
-      const count = set.size;
-      const percent = Math.round((count / 100) * 1000) / 10;
-
-      return {
-        label:team,
-        value:percent,
-        text:percent + "%"
-      };
-    })
-    .sort((a,b) => b.value - a.value)
-    .slice(0,10);
-}
-
-function top10ClubHighRank(teamRows){
-  const teams = {};
-
-  teamRows.forEach(r => {
-    const team = String(r.team_name || "").trim();
-    if(!team) return;
-
-    const rank = getRankFromTotal(r.total);
-    const score = RANK_POWER_SCORE[rank] || 2;
-
-    if(!teams[team]){
-      teams[team] = {
-        scores:[],
-        ranks:{}
-      };
-    }
-
-    teams[team].scores.push(score);
-    teams[team].ranks[rank] = (teams[team].ranks[rank] || 0) + 1;
-  });
-
-  return Object.entries(teams)
-    .map(([team, data]) => {
-      const avg = data.scores.reduce((a,b) => a + b, 0) / (data.scores.length || 1);
-      const finalScore = Math.round(avg * 10) / 10;
-
-      const topRanks = Object.entries(data.ranks)
-        .sort((a,b) => b[1] - a[1])
-        .slice(0,3)
-        .map(([rank]) => rank)
-        .join(",");
-
-return {
-  label:team,
-  value:finalScore,
-  text:`${topRanks} 분포 크루`,
-  scoreText:`${finalScore}%`
-};
-    })
-    .sort((a,b) => b.value - a.value)
-    .slice(0,10);
-}
-
-function top10PreferMaps(teamRows, mapRows){
-  const mapInfoById = {};
-
-  (mapRows || []).forEach(r => {
-    const id = String(r.id || "").trim();
-    const name = String(r.map_name || "").trim();
-    const difficulty = String(r.difficulty || "").trim();
-
-    if(id && name){
-      mapInfoById[id] = { name, difficulty };
-    }
-  });
-
-  const mapScores = {
-    "루키":{},
-    "L3":{},
-    "L2":{},
-    "L1":{}
-  };
-
-  teamRows.forEach(r => {
-    let selected = r.selections || r.selected;
-    if(!selected) return;
-
-    if(typeof selected === "string"){
-      try{
-        selected = JSON.parse(selected);
-      }catch(e){
-        return;
-      }
-    }
-
-    Object.entries(selected || {}).forEach(([rowId, data]) => {
-      const key = String(rowId).trim();
-      const info = mapInfoById[key];
-      if(!info) return;
-
-      let rank = "";
-      if(typeof data === "string"){
-        rank = data;
-      }else{
-        rank = data?.tier || data?.rank || data?.군 || data?.level || "";
-      }
-
-      const score = RANK_POWER_SCORE[rank] || 0;
-      if(!score) return;
-
-      const difficulty = info.difficulty;
-      if(!mapScores[difficulty]) return;
-
-      const mapName = info.name;
-
-      if(!mapScores[difficulty][mapName]){
-        mapScores[difficulty][mapName] = {
-          score:0,
-          count:0
-        };
-      }
-
-      mapScores[difficulty][mapName].score += score;
-      mapScores[difficulty][mapName].count += 1;
-    });
-  });
-
-  function makeList(diff, limit){
-    const totalScore = Object.values(mapScores[diff] || {})
-      .reduce((sum, data) => sum + data.score, 0) || 1;
-
-    return Object.entries(mapScores[diff] || {})
-      .map(([mapName, data]) => ({
-        label: mapName,
-        value: data.score,
-        text: mapName,
-        scoreText: `${((data.score / totalScore) * 100).toFixed(2)}%`
-      }))
-      .sort((a,b) => b.value - a.value)
-      .slice(0, limit);
-  }
-
-return {
-  rookie: makeList("루키", 5),
-  l3: makeList("L3", 5),
-  l2: makeList("L2", 5),
-  l1: makeList("L1", 5)
-};
-}
-
-function top10ClubGrowth(teamRows, profileRows){
-  const memberMap = {};
-  const profileMap = {};
-  const teamMembers = {};
-
-  // 단체별 멤버 정리
-  teamRows.forEach(r => {
-    const key = userKey(r);
-    const team = String(r.team_name || "").trim();
-    if(!key || key === "_" || !team) return;
-
-    if(!memberMap[key]) memberMap[key] = new Set();
-    memberMap[key].add(team);
-
-    if(!teamMembers[team]) teamMembers[team] = new Set();
-    teamMembers[team].add(key);
-  });
-
-  // 개인별 기록 이력 정리
-  profileRows.forEach(r => {
-    const key = userKey(r);
-    if(!key || key === "_") return;
-
-    if(!profileMap[key]) profileMap[key] = [];
-    profileMap[key].push(r);
-  });
-
-  const teamGrowth = {};
-
-  Object.keys(memberMap).forEach(key => {
-    const list = profileMap[key] || [];
-    if(list.length < 2) return;
-
-    list.sort((a,b) => new Date(a.created_at || 0) - new Date(b.created_at || 0));
-
-    const first = Number(list[0].total) || 0;
-    const last = Number(list[list.length - 1].total) || 0;
-    const diff = last - first;
-
-    // 성장하지 않았으면 제외
-    if(diff <= 0) return;
-
-    memberMap[key].forEach(team => {
-      if(!teamGrowth[team]){
-        teamGrowth[team] = {
-          growCount: 0,
-          growSum: 0
-        };
-      }
-
-      teamGrowth[team].growCount += 1; // 성장한 인원 수
-      teamGrowth[team].growSum += diff; // 성장한 점수 총합
-    });
-  });
-
-  return Object.entries(teamGrowth)
-    .map(([team, data]) => {
-      const totalMembers = teamMembers[team] ? teamMembers[team].size : 1;
-
-      const growCount = data.growCount;
-      const growRate = growCount / totalMembers; // 단체 인원 대비 성장률
-      const avgGrowth = data.growSum / growCount; // 성장한 사람들의 평균 성장폭
-
-      /*
-        최종 점수 기준
-        - 성장률 60%
-        - 평균 성장폭 30%
-        - 성장 인원 수 10%
-      */
-      const score =
-        (growRate * 60) +
-        (Math.min(avgGrowth, 100) / 100 * 30) +
-        (Math.min(growCount, 10) / 10 * 10);
-
-      const finalScore = Math.round(score * 10) / 10;
-      const rateText = Math.round(growRate * 1000) / 10;
-
-      return {
-        label: team,
-        value: finalScore,
-        text: `${finalScore}%`,
-        scoreText: `성장 ${growCount}명 / ${rateText}%`
-      };
-    })
-    .sort((a,b) => b.value - a.value)
-    .slice(0,10);
-}
-
-
-
-function top20ClubTotalGraph(rows){
-  const startDate = new Date("2026-05-22T00:00:00+09:00");
-  const validRows = (rows || []).filter(r => r.team_name);
-  const scoreMap = new Map();
-
-  function addScore(team, score){
-    if(!team) return;
-    scoreMap.set(team, (scoreMap.get(team) || 0) + score);
-  }
-
-  // 1) 2026-05-22 이후 등록자: 1명당 1점
-  validRows.forEach(r => {
-    const created = new Date(r.created_at);
-    if(!isNaN(created) && created >= startDate){
-      addScore(r.team_name, 1);
-    }
-  });
-
-  // 2) total 순위: 1~20위 20~1점, 21~40위 0.5점, 41~100위 0.2점
-  [...validRows]
-    .filter(r => Number(r.total) > 0)
-    .sort((a,b) => Number(b.total || 0) - Number(a.total || 0))
-    .forEach((r, i) => {
-      const rank = i + 1;
-      let score = 0;
-      if(rank <= 20) score = 21 - rank;
-      else if(rank <= 40) score = 0.5;
-      else if(rank <= 100) score = 0.2;
-      addScore(r.team_name, score);
-    });
-
-  // 3) views 순위: 1위 10점, 2위 9.9점, 3위 9.8점...
-  [...validRows]
-    .filter(r => Number(r.views) > 0)
-    .sort((a,b) => Number(b.views || 0) - Number(a.views || 0))
-    .forEach((r, i) => {
-      const score = Math.max(0, 10 - (i * 0.1));
-      addScore(r.team_name, score);
-    });
-
-  return [...scoreMap.entries()]
-    .map(([team, score]) => {
-      const v = Math.round(score * 10) / 10;
-      return {
-        label: team,
-        value: v,
-        text: `${v}점`,
-        scoreText: `${v}점`
-      };
-    })
-    .sort((a,b) => b.value - a.value)
-    .slice(0,20);
-}
-
 let clubGraphCache = null;
 let clubGraphRequest = null;
 let clubGraphRenderVersion = 0;
@@ -15992,20 +15909,13 @@ let clubGraphRenderVersion = 0;
 function loadClubGraphData() {
   if (clubGraphCache && Date.now() < clubGraphCache.expires) return Promise.resolve(clubGraphCache.data);
   if (clubGraphRequest) return clubGraphRequest;
-  clubGraphRequest = Promise.all([
-    sbSelect("team_members", q => q.select("team_name,nickname,total,selections,updated_at,created_at,views").not("team_name", "is", null)),
-    sbSelect("map_records", q => q.select("id,map_name,difficulty"))
-  ]).then(([teamRows, mapRows]) => {
-    const data = {
-      registerData: top10ClubRegisterRate(teamRows),
-      highRankData: top10ClubHighRank(teamRows),
-      growthData: top10ClubGrowth(teamRows, []),
-      preferMapData: top10PreferMaps(teamRows, mapRows),
-      totalClubData: top20ClubTotalGraph(teamRows)
-    };
+  clubGraphRequest = (async () => {
+    const { data, error } = await sb.rpc("luna_traffic_graph_summary_v1");
+    if(error?.code === "PGRST202") throw new Error("그래프 집계용 Supabase SQL을 먼저 적용해주세요.");
+    if(error) throw error;
     clubGraphCache = { data, expires: Date.now() + 60000 };
     return data;
-  }).finally(() => { clubGraphRequest = null; });
+  })().finally(() => { clubGraphRequest = null; });
   return clubGraphRequest;
 }
 
@@ -16028,7 +15938,7 @@ drawSimpleBarChart("preferL1Canvas", preferMapData.l1, "#ef4444");
   }catch(e){
     if (version !== clubGraphRenderVersion) return;
     console.error(e);
-    alert("그래프를 불러오지 못했습니다.");
+    toast(e.message || "그래프를 불러오지 못했습니다.");
   }
 }
 
@@ -17160,11 +17070,7 @@ async function readDeathmatchAttachment(inputId, required = false){
     return "";
   }
 
-  if(!["image/jpeg", "image/png"].includes(file.type)){
-    throw new Error("클럽인증 첨부파일은 JPG 또는 PNG 형식만 가능합니다.");
-  }
-
-  const imageData = await fileToBase64Data(file);
+  const imageData = await fileToBase64Data(file, TEAM_EVIDENCE_WEBP_UPLOAD);
   return `data:${imageData.mimeType};base64,${imageData.base64}`;
 }
 
@@ -17258,9 +17164,9 @@ async function openDeathmatchApply(){
       <div class="deathmatch-row">
         <b>클럽인증 첨부파일</b>
         <div>
-          <input id="deathmatchAttachment" type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png">
+          <input id="deathmatchAttachment" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp">
           <div style="margin-top:6px;font-size:13px;font-weight:900;color:#64748b;line-height:1.4;">
-            클럽 가입되어 있다는 인증 첨부파일을 올려주세요. JPG/PNG만 가능하며, 첨부파일이 없으면 신청이 안 됩니다.
+            클럽 가입 인증 사진을 올려주세요. JPG·PNG·WebP를 지원합니다.
           </div>
         </div>
       </div>
@@ -17397,9 +17303,8 @@ async function renderDeathmatchClubList(){
   if(!box) return;
 
   try{
-    const allRows = await sbSelect(DEATHMATCH_TABLE, q =>
-      q.select("*").order("created_at", { ascending:true })
-    );
+    const { data: allRows, error } = await sb.rpc("luna_traffic_deathmatch_list_v1");
+    if(error) throw error;
 
     const closed = allRows.some(r => String(r.club_name || "") === DEATHMATCH_CLOSE_MARKER);
     const rows = allRows.filter(r => String(r.club_name || "") !== DEATHMATCH_CLOSE_MARKER);
@@ -17433,7 +17338,7 @@ async function renderDeathmatchClubList(){
         const club = String(r.club_name || "");
         clubCount[club] = (clubCount[club] || 0) + 1;
         const teamNo = clubCount[club];
-        const hasAttachment = String(r.attachment_url || "").trim();
+        const hasAttachment = r.has_attachment;
         const cachedReal = (window.DEATHMATCH_REAL_CACHE && window.DEATHMATCH_REAL_CACHE[String(r.id)]) || {};
         const realNames = [
           cachedReal.player1_real || r.player1_real,
@@ -17532,7 +17437,7 @@ async function openDeathmatchEdit(id){
             ${String(r.attachment_url || "").trim()
               ? `<button type="button" class="btn blue" style="font-size:14px !important;padding:8px 10px !important;margin-bottom:8px;" onclick="openDeathmatchAttachmentById('${esc(id)}')">기존 첨부파일 보기</button>`
               : `<div style="font-size:13px;font-weight:900;color:#ef4444;margin-bottom:8px;">기존 첨부파일 없음</div>`}
-            <input id="deathmatchEditAttachment" type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png">
+            <input id="deathmatchEditAttachment" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp">
             <div style="margin-top:6px;font-size:13px;font-weight:900;color:#64748b;line-height:1.4;">
               새 파일을 선택하면 기존 첨부파일이 변경됩니다. 선택하지 않으면 기존 첨부파일이 유지됩니다.
             </div>
