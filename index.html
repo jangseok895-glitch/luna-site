@@ -8610,6 +8610,11 @@ user-select:none;
 #memberShareRoster .shareCard{border:1px solid #c8d9eb;border-radius:8px;padding:10px}
 #memberShareRoster .shareCard.isOpen{border-color:#4084b7}
 .shareCardHead,.shareCardMembers{display:flex;align-items:center;gap:8px}
+#memberShareRoster .shareLine{display:flex;align-items:center;gap:8px}
+.shareLine .shareSummary{min-width:0;flex:1}
+#memberShareRoster .shareRemove{flex:none;width:32px;height:32px;padding:0;border:1px solid #e8a6aa;border-radius:6px;background:#fff;color:#c12832;font:bold 22px/1 sans-serif;cursor:pointer}
+#shareDeleteDialog{border:1px solid #b8cbdc;border-radius:12px;max-width:90vw;padding:20px}
+#shareDeleteDialog input{display:block;margin:8px 0;padding:8px;font-size:16px}
 #memberShareRoster .shareSummary{display:flex;align-items:center;gap:10px;overflow-x:auto;white-space:nowrap;max-width:100%}
 #memberShareRoster .shareCard{min-width:0}
 .shareCode{flex:none;display:inline-block;padding:5px 9px;border:1px solid #a5bdd4;border-radius:4px;background:#f5f9fd;color:#234563;font-weight:700;font-variant-numeric:tabular-nums}
@@ -8640,6 +8645,10 @@ button.sharePlayerTag:hover,button.sharePlayerTag:focus-visible{border-color:#25
 <div class="shareSelects"><label>클럽<select id="shareClub"></select></label><label>크루<select id="shareCrew"></select></label></div>
 <div id="shareCandidates"></div><p id="sharePostStatus" role="status"></p>
 <div class="sharePostActions"><button type="button" id="shareCancel">닫기</button><button type="button" id="shareSubmit" disabled>올리기 (0/4)</button></div>
+</dialog><dialog id="shareDeleteDialog" aria-labelledby="shareDeleteTitle">
+<form id="shareDeleteForm"><h3 id="shareDeleteTitle">공유 명단 삭제</h3><p id="shareDeleteTarget"></p>
+<label>운영진 비밀번호<input name="password" type="password" autocomplete="off" required></label>
+<p id="shareDeleteError" role="alert"></p><button type="button" id="shareDeleteCancel">취소</button> <button type="submit">삭제</button></form>
 </dialog><div id="shareSyncStatus" role="status"></div><div id="memberShareRoster"></div>
 <div id="memberMapControls" hidden><label for="memberMapQuery">맵 검색</label>
 <input id="memberMapQuery" type="search" placeholder="맵 이름 또는 초성 입력">
@@ -20358,6 +20367,35 @@ window.openMemberShare=()=>{
  refreshHeaderPush();
 };
 let shareCollapsed=false;
+const deleteDialog=$('shareDeleteDialog'),deleteForm=$('shareDeleteForm');
+let deleting=false;
+$('shareDeleteCancel').onclick=()=>deleteDialog.close();
+deleteDialog.oncancel=e=>{if(deleting)e.preventDefault()};
+deleteDialog.onclose=()=>{deleteForm.reset();delete deleteForm.dataset.id};
+function confirmShareRemoval(entry){
+ deleteForm.dataset.id=entry.id;
+ $('shareDeleteTarget').textContent=entry.team+' · 고유번호 '+entry.shareCode;
+ $('shareDeleteError').textContent='';
+ deleteDialog.showModal();deleteForm.elements.password.focus();
+}
+deleteForm.onsubmit=async e=>{
+ e.preventDefault();
+ if(deleting)return;
+ const id=deleteForm.dataset.id;
+ deleting=true;
+ const buttons=[...deleteForm.querySelectorAll('button')];
+ buttons.forEach(b=>b.disabled=true);
+ try{
+  const {data,error}=await sb.rpc('luna_delete_member_share',{p_id:id,p_pw:deleteForm.elements.password.value});
+  if(error)throw error;
+  deleteDialog.close();
+  ++syncGeneration;
+  publicEntries=publicEntries.filter(entry=>entry.id!==id);
+  refreshShareHistory();await syncPublicShares();
+  toast(data?'공유 명단을 삭제했습니다.':'이미 삭제되었거나 만료된 명단입니다.');
+ }catch(err){$('shareDeleteError').textContent=err.message||'삭제하지 못했습니다.';deleteForm.elements.password.select()}
+ finally{deleting=false;buttons.forEach(b=>b.disabled=false)}
+};
 function refreshShareHistory(newest=false,requestedId){
  const entries=activeShares(),list=$('memberShareRoster'),controls=$('memberMapControls');
  if(newest)shareCollapsed=false;
@@ -20386,7 +20424,10 @@ function refreshShareHistory(newest=false,requestedId){
    const badge=document.createElement('span');badge.className='shareCode';
    badge.textContent='고유번호 : '+entry.shareCode;summary.append(badge);
   }
-  group.append(summary);list.append(group);
+  const line=document.createElement('div'),remove=document.createElement('button');
+  line.className='shareLine';remove.type='button';remove.className='shareRemove';remove.textContent='×';
+  remove.setAttribute('aria-label',entry.team+' 공유 명단 삭제');remove.onclick=()=>confirmShareRemoval(entry);
+  line.append(summary,remove);group.append(line);list.append(group);
   if(open)group.append(controls);
  }
  controls.hidden=!next;
