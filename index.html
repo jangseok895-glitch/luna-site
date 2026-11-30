@@ -8948,7 +8948,6 @@ user-select:none;
   <div id="toast"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
 <script>
 /* =========================================================
    카러플 군 계산기 - 정리본 SCRIPT
@@ -9700,7 +9699,33 @@ function loadData() {
 }
 
 /* JPG */
+let html2canvasLoad = null;
+function loadHtml2Canvas() {
+  if (typeof window.html2canvas === "function") return Promise.resolve(window.html2canvas);
+  if (html2canvasLoad) return html2canvasLoad;
+  html2canvasLoad = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js";
+    script.onload = () => {
+      if (typeof window.html2canvas === "function") resolve(window.html2canvas);
+      else reject(new Error("이미지 저장 기능을 불러오지 못했습니다."));
+    };
+    script.onerror = () => {
+      script.remove();
+      reject(new Error("이미지 저장 기능을 불러오지 못했습니다."));
+    };
+    document.head.appendChild(script);
+  }).catch(error => {
+    html2canvasLoad = null;
+    throw error;
+  });
+  return html2canvasLoad;
+}
+
 async function saveJpg() {
+  let html2canvas;
+  try { html2canvas = await loadHtml2Canvas(); }
+  catch (error) { toast(error.message); return; }
   const headerEl = document.getElementById("stickyTop");
   const tableEl = document.getElementById("pcTableSection");
 
@@ -9753,6 +9778,9 @@ async function saveJpg() {
 }
 
 async function saveRealJpg() {
+  let html2canvas;
+  try { html2canvas = await loadHtml2Canvas(); }
+  catch (error) { toast(error.message); return; }
   const headerEl = document.getElementById("stickyTop");
   const realEl = document.getElementById("realSection");
   const hideArea = document.getElementById("realScrollAwayArea");
@@ -10943,7 +10971,6 @@ async function getBoardPostsSupabase(board){
       title: r.title || "",
       content: r.content || "",
       writer: r.writer || "",
-      pin: r.pin4 || r.pin || "",
       createdAt: r.created_at || r.createdAt || "",
 imageUrl: r.image_url || r.imageUrl || "",
 imageUrls: r.image_urls || [],
@@ -11277,48 +11304,38 @@ async function increaseBoardViewSupabase(id){
   return { views };
 }
 
-async function checkBoardPostPinSupabase(id, pin){
-  const rows = await sbSelect("board_posts", q => q.select("pin4").eq("id", id).limit(1));
-  if(!rows.length || String(rows[0].pin4 || "") !== String(pin || "")) throw new Error("비밀번호가 일치하지 않습니다.");
-  return { ok:true };
+// 글 보호 작업은 Supabase의 보안 함수가 수행하며 성공 여부만 반환한다.
+async function runBoardPostAction(action, id, pin, fields = {}) {
+  const { data, error } = await sb.rpc("luna_traffic_board_post_secure", {
+    p_action: action,
+    p_id: String(id),
+    p_secret: String(pin || "").trim(),
+    ...fields
+  });
+  if (error) {
+    if (error.code === "PGRST202" || error.code === "42883") {
+      throw new Error("게시판 보안 업데이트가 필요합니다. 운영진에게 문의해주세요.");
+    }
+    throw error;
+  }
+  if (data !== true) throw new Error("비밀번호 또는 권한을 확인해주세요. 시도가 많으면 잠시 후 다시 시도해주세요.");
+  return { ok: true };
 }
-
-async function deleteBoardPostSupabase(id, pin){
-  const rows = await sbSelect("board_posts", q => q.select("pin4").eq("id", id).limit(1));
-  const inputPin = String(pin || "");
-  const ownerOk = rows.length && String(rows[0].pin4 || "") === inputPin;
-  const adminOk = await isAdminPwValue(inputPin);
-
-  if(rows.length && !ownerOk && !adminOk) throw new Error("비밀번호가 일치하지 않습니다.");
-
-  const { error } = await sb.from("board_posts").delete().eq("id", id);
-  if(error) throw error;
-  return { ok:true };
+async function checkBoardPostPinSupabase(id, pin) {
+  return runBoardPostAction("check", id, pin);
 }
-
-async function updateBoardPostSupabase(id, title, content, writer, pin, imageData){
-  const rows = await sbSelect("board_posts", q => q.select("pin4").eq("id", id).limit(1));
-  const inputPin = String(pin || "");
-  const ownerOk = rows.length && String(rows[0].pin4 || "") === inputPin;
-  const adminOk = await isAdminPwValue(inputPin);
-
-  if(rows.length && !ownerOk && !adminOk) throw new Error("비밀번호가 일치하지 않습니다.");
-
-  const patch = { title:String(title||""), content:String(content||""), writer:String(writer||"") };
-  if(imageData && imageData.base64) patch.image_url = `data:${imageData.mimeType};base64,${imageData.base64}`;
-  const { error } = await sb.from("board_posts").update(patch).eq("id", id);
-  if(error) throw error;
-  return { ok:true };
+async function deleteBoardPostSupabase(id, pin) {
+  return runBoardPostAction("delete", id, pin);
 }
-
-async function addAdminReplyToBoardSupabase(id, pin, reply){
-  if(!(await isAdminPwValue(pin))) throw new Error("운영진 비밀번호가 일치하지 않습니다.");
-
-  const { error } = await sb.from("board_posts").update({
-    admin_reply:String(reply || "")
-  }).eq("id", id);
-  if(error) throw error;
-  return { ok:true };
+async function updateBoardPostSupabase(id, title, content, writer, pin, imageData) {
+  return runBoardPostAction("update", id, pin, {
+    p_title: String(title || ""), p_content: String(content || ""),
+    p_writer: String(writer || ""),
+    p_image_url: imageData?.base64 ? `data:${imageData.mimeType};base64,${imageData.base64}` : null
+  });
+}
+async function addAdminReplyToBoardSupabase(id, pin, reply) {
+  return runBoardPostAction("reply", id, pin, { p_content: String(reply || "") });
 }
 
 (function(){
@@ -11593,6 +11610,9 @@ document.addEventListener("input", function(e){
 let BOARD_CACHE = {};
 let BOARD_CACHE_TIME = {};
 const BOARD_CACHE_MAX_AGE = 60 * 1000;
+const boardRequests = new Map();
+const boardCommentCache = new Map();
+let boardRenderVersion = 0;
 
 
 /* ===== EVENT : 공성전 4차 ===== */
@@ -12499,7 +12519,7 @@ async function repairSiegeCastle(){
 }
 document.addEventListener("click",function(e){const castleBtn=e.target.closest(".siege-castle");if(castleBtn){e.preventDefault();openSiegeInfoPopup(castleBtn);return;}if(e.target&&e.target.id==="siegeInfoPopup")closeSiegeInfoPopup();});
 document.addEventListener("keydown",function(e){if(e.key==="Escape"){closeSiegeInfoPopup();closeSiegeTeamStatusPopup();closeSiegeMyInfoPopup();closeSiegeFundPopup();}});
-document.addEventListener("DOMContentLoaded",async function(){await syncSiegeFromSupabase();initializeSiegeCastles();refreshSiegeRepresentativeLogs();loadSiegeLoginTeams();document.getElementById("siegeLoginTeam")?.addEventListener("change",onSiegeLoginTeamChanged);document.getElementById("btnSiegeLogin")?.addEventListener("click",submitSiegeLogin);document.getElementById("btnSiegeLogout")?.addEventListener("click",logoutSiege);document.getElementById("btnSiegeMyInfo")?.addEventListener("click",openSiegeMyInfoPopup);document.getElementById("btnSiegeTeamStatus")?.addEventListener("click",openSiegeTeamStatusPopup);document.getElementById("btnSiegeFund")?.addEventListener("click",openSiegeFundPopup);document.getElementById("siegeLoginPin")?.addEventListener("keydown",e=>{if(e.key==="Enter")submitSiegeLogin();});document.getElementById("siegeFriendlyFile")?.addEventListener("change",handleSiegeFriendlyFileChange);});
+document.addEventListener("DOMContentLoaded",function(){document.getElementById("siegeLoginTeam")?.addEventListener("change",onSiegeLoginTeamChanged);document.getElementById("btnSiegeLogin")?.addEventListener("click",submitSiegeLogin);document.getElementById("btnSiegeLogout")?.addEventListener("click",logoutSiege);document.getElementById("btnSiegeMyInfo")?.addEventListener("click",openSiegeMyInfoPopup);document.getElementById("btnSiegeTeamStatus")?.addEventListener("click",openSiegeTeamStatusPopup);document.getElementById("btnSiegeFund")?.addEventListener("click",openSiegeFundPopup);document.getElementById("siegeLoginPin")?.addEventListener("keydown",e=>{if(e.key==="Enter")submitSiegeLogin();});document.getElementById("siegeFriendlyFile")?.addEventListener("change",handleSiegeFriendlyFileChange);});
 document.addEventListener("DOMContentLoaded",function(){
   const logoInput=document.getElementById("siegeTeamLogoFile");
   document.getElementById("btnChooseSiegeTeamLogo")?.addEventListener("click",()=>logoInput?.click());
@@ -12668,7 +12688,6 @@ function showBoard(board){
     if(hasFreshCache){
       CURRENT_BOARD_POSTS = BOARD_CACHE[board];
       renderBoardList();
-      loadBoardPosts({ silent:true });
       return;
     }
 
@@ -13218,38 +13237,41 @@ function updateTournamentPoster(){
 }
 
 /* ===== 게시글 불러오기 ===== */
-function loadBoardPosts(options = {}){
-  const silent = !!options.silent;
+function loadBoardPosts(options = {}) {
   const board = CURRENT_BOARD;
+  const silent = options.silent === true;
+  // 저장·삭제 후에는 목록을 새로 읽고 이전 응답은 반영하지 않는다.
+  if ("silent" in options && boardRequests.has(board)) return;
+  const request = Symbol(board);
+  boardRequests.set(board, request);
+  if (!silent) showLoading(board === "promo" ? "홍보/자유 게시판을 불러오는 중입니다" : "EVENT 게시판을 불러오는 중입니다");
 
-  if(!silent){
-    showLoading(board === "promo" ? "홍보/자유 게시판을 불러오는 중입니다" : "EVENT 게시판을 불러오는 중입니다");
+  function settle() {
+    if (boardRequests.get(board) !== request) return false;
+    boardRequests.delete(board);
+    if (!silent) hideLoading();
+    return CURRENT_BOARD === board;
   }
 
   google.script.run
-    .withSuccessHandler((res) => {
-      hideLoading();
-
+    .withSuccessHandler(res => {
+      if (boardRequests.get(board) !== request) return;
       const posts = res.posts || [];
       BOARD_CACHE[board] = posts;
       BOARD_CACHE_TIME[board] = Date.now();
-
-      if(CURRENT_BOARD !== board) return;
-
+      if (!settle()) return;
       CURRENT_BOARD_POSTS = posts;
-      renderBoardList();
+      void renderBoardList();
     })
-    .withFailureHandler(e => {
-      hideLoading();
-
-      if(BOARD_CACHE[board] && Array.isArray(BOARD_CACHE[board])){
+    .withFailureHandler(error => {
+      if (!settle()) return;
+      if (Array.isArray(BOARD_CACHE[board])) {
         CURRENT_BOARD_POSTS = BOARD_CACHE[board];
-        renderBoardList();
+        void renderBoardList();
         toast("최근에 불러온 게시글을 표시합니다.");
         return;
       }
-
-      toast(e.message || "게시글 불러오기 실패");
+      toast(error.message || "게시글 불러오기 실패");
     })
     .getBoardPosts(board);
 }
@@ -13352,6 +13374,8 @@ document.addEventListener("click", function(e){
 });
 
 async function renderBoardList(){
+  const version = ++boardRenderVersion;
+  const board = CURRENT_BOARD;
   const list = document.getElementById("boardList");
   const searchInput = document.getElementById("boardSearchInput");
   const keyword = searchInput ? searchInput.value.trim().toLowerCase() : "";
@@ -13399,9 +13423,13 @@ async function renderBoardList(){
     paginationHtml = makeBoardPaginationHtml(totalPages);
   }
 
-  const commentCountMap = await getBoardCommentCountMap(
-    visiblePosts.map(p => p.id).filter(Boolean)
-  );
+  let commentCountMap = {};
+  try {
+    commentCountMap = await getBoardCommentCountMap(visiblePosts.map(p => p.id).filter(Boolean));
+  } catch (error) {
+    console.warn("댓글 수 조회 실패", error);
+  }
+  if (version !== boardRenderVersion || CURRENT_BOARD !== board) return;
 
   let rankHtml = "";
   if(CURRENT_BOARD === "event"){
@@ -13489,6 +13517,7 @@ function closeImagePopup(){
 }
 /* ===== 게시글 열기 ===== */
 function openBoardPost(idx){
+  ++boardRenderVersion;
   const list = document.getElementById("boardList");
   if(list){
     list.innerHTML = `<div class="board-inline-loading" style="padding:18px;text-align:center;font-weight:900;color:#2563eb;">로딩중...</div>`;
@@ -13715,30 +13744,13 @@ async function voteBoardPost(postId, type, idx){
 document.addEventListener("keydown", function(e){
   if(e.target && e.target.id === "boardSearchInput" && e.key === "Enter"){
     e.preventDefault();
+    CURRENT_BOARD_PAGE = 1;
     renderBoardList();
   }
 });
 
 /* 검색 버튼 / 초기화 버튼 / 계급표 팝업 */
 document.addEventListener("click", function(e){
-
-  /* 게시판 검색 */
-  if(e.target.closest("#btnBoardSearch")){
-    e.preventDefault();
-    renderBoardList();
-    return;
-  }
-
-  /* 게시판 검색 초기화 */
-  if(e.target.closest("#btnBoardSearchReset")){
-    e.preventDefault();
-
-    const input = document.getElementById("boardSearchInput");
-    if(input) input.value = "";
-
-    renderBoardList();
-    return;
-  }
 
   /* 계급표 팝업 열기 */
   if(e.target.closest("#rankGuideBtn")){
@@ -14066,9 +14078,7 @@ function deleteBoardPost(id){
       toast("삭제 완료");
       loadBoardPosts();
     })
-.withFailureHandler(e => {
-  alert("비번이 틀렸습니다");
-})
+.withFailureHandler(e => alert(e?.message || "게시글 삭제에 실패했습니다."))
     .deleteBoardPost(id, pin);
 }
 
@@ -14114,11 +14124,12 @@ function openBoardEditForm(idx, pin){
       ${p.imageUrl ? `<img class="board-post-img" src="${esc(p.imageUrl)}" alt="기존 이미지">` : ""}
 
       <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap;">
-        <button class="btn gold" onclick="submitBoardEdit('${p.id}', '${pin.replace(/'/g, "\\'")}')">수정 완료</button>
+        <button class="btn gold" id="submitBoardEditBtn">수정 완료</button>
         <button class="btn" onclick="openBoardPost(${idx})">취소</button>
       </div>
     </div>
   `;
+  document.getElementById("submitBoardEditBtn").addEventListener("click", () => submitBoardEdit(p.id, pin));
 }
 
 async function submitBoardEdit(id, pin){
@@ -14161,11 +14172,6 @@ function openAdminReply(idx){
   const pin = prompt("운영진 비밀번호를 입력하세요.");
   if(!pin) return;
 
-  if(pin !== "0715"){
-    toast("운영진 비밀번호가 일치하지 않습니다.");
-    return;
-  }
-
   const list = document.getElementById("boardList");
 
   list.innerHTML = `
@@ -14179,11 +14185,12 @@ function openAdminReply(idx){
       <textarea id="adminReplyInput" class="text board-textarea" placeholder="운영진 답글 내용을 입력하세요.">${esc(p.adminReply || "")}</textarea>
 
       <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap;">
-        <button class="btn gold" onclick="submitAdminReply('${p.id}', '${pin}')">답글 등록</button>
+        <button class="btn gold" id="submitAdminReplyBtn">답글 등록</button>
         <button class="btn" onclick="openBoardPost(${idx})">취소</button>
       </div>
     </div>
   `;
+  document.getElementById("submitAdminReplyBtn").addEventListener("click", () => submitAdminReply(p.id, pin));
 }
 
 function submitAdminReply(id, pin){
@@ -14963,7 +14970,7 @@ async function fillEventTeamSelect(){
 
 async function loadBoardComments(postId){
   const rows = await sbSelect("board_comments", q =>
-    q.select("*").eq("post_id", postId).order("created_at", { ascending:true })
+    q.select("id,post_id,writer,content,created_at").eq("post_id", postId).order("created_at", { ascending:true })
   );
 
   const box = document.getElementById("boardCommentList");
@@ -15021,74 +15028,59 @@ async function addBoardComment(postId){
   document.getElementById("commentWriter").value = "";
   document.getElementById("commentContent").value = "";
   document.getElementById("commentPin4").value = "";
-
+  boardCommentCache.clear();
   await loadBoardComments(postId);
 }
 
-async function deleteBoardComment(commentId, postId){
-  const pw = prompt("댓글 비밀번호 4자리 또는 운영진 비밀번호를 입력하세요.");
-  if(pw === null) return;
-
-  const inputPw = String(pw).trim();
-
-  try{
-    const rows = await sbSelect("board_comments", q =>
-      q.select("*").eq("id", commentId).limit(1)
-    );
-
-    const c = rows && rows[0];
-
-    if(!c){
-      alert("댓글을 찾을 수 없습니다.");
+async function deleteBoardComment(commentId, postId) {
+  const input = prompt("댓글 비밀번호 또는 운영진 비밀번호를 입력하세요.");
+  if (input === null || !input.trim()) return;
+  if (!confirm("댓글을 삭제하시겠습니까?")) return;
+  try {
+    const { data, error } = await sb.rpc("luna_traffic_board_comment_delete_secure", {
+      p_id: String(commentId), p_post_id: String(postId), p_secret: input.trim()
+    });
+    if (error) {
+      if (error.code === "PGRST202" || error.code === "42883") {
+        throw new Error("게시판 보안 업데이트가 필요합니다. 운영진에게 문의해주세요.");
+      }
+      throw error;
+    }
+    if (data !== true) {
+      alert("비밀번호 또는 권한을 확인해주세요. 시도가 많으면 잠시 후 다시 시도해주세요.");
       return;
     }
-
-    if(inputPw !== "0715" && String(c.pin4 || "").trim() !== inputPw){
-      alert("비밀번호가 일치하지 않습니다.");
-      return;
-    }
-
-    if(!confirm("댓글을 삭제하시겠습니까?")){
-      return;
-    }
-
-    const { error } = await sb
-      .from("board_comments")
-      .delete()
-      .eq("id", commentId);
-
-    if(error) throw error;
-
+    boardCommentCache.clear();
     alert("댓글 삭제 완료");
     await loadBoardComments(postId);
-
-  }catch(e){
-    console.error(e);
-    alert("댓글 삭제 실패: " + (e.message || e));
+  } catch (error) {
+    alert(error.message || "댓글 삭제에 실패했습니다.");
   }
 }
 
-  async function getBoardCommentCountMap(postIds){
-  const map = {};
+function getBoardCommentCountMap(postIds) {
+  const ids = [...new Set(postIds)].sort();
+  if (!ids.length) return Promise.resolve({});
+  const key = JSON.stringify(ids);
+  const cached = boardCommentCache.get(key);
+  if (cached && cached.expires > Date.now()) return cached.promise;
+  if (boardCommentCache.size >= 16) boardCommentCache.delete(boardCommentCache.keys().next().value);
 
-  postIds.forEach(id => {
-    map[id] = 0;
-  });
-
-  if(!postIds.length) return map;
-
-  const rows = await sbSelect("board_comments", q =>
-    q.select("post_id").in("post_id", postIds)
-  );
-
-  rows.forEach(r => {
-    const id = r.post_id;
-    map[id] = (map[id] || 0) + 1;
-  });
-
-  return map;
+  const entry = { expires: Infinity, promise: null };
+  entry.promise = sbSelect("board_comments", q => q.select("post_id").in("post_id", ids))
+    .then(rows => {
+      const counts = Object.fromEntries(ids.map(id => [id, 0]));
+      for (const row of rows) counts[row.post_id] += 1;
+      entry.expires = Date.now() + BOARD_CACHE_MAX_AGE;
+      return counts;
+    })
+    .catch(error => {
+      if (boardCommentCache.get(key) === entry) boardCommentCache.delete(key);
+      throw error;
+    });
+  boardCommentCache.set(key, entry);
+  return entry.promise;
 }
-
 
 /* 오늘 접속자 기능 제거됨: daily_visitors 조회/기록을 더 이상 실행하지 않습니다. */
 
@@ -15233,15 +15225,23 @@ async function startLiveLogNeon(){
   syncLiveLogWidth();
   window.addEventListener("resize", syncLiveLogWidth);
 
-  async function refreshLogs(){
-    const logs = await getRecentLiveLogs();
-    if(logs && logs.length){
-      liveLogCache = logs;
-    }
+  let logRequest = null;
+  let lastLogRefresh = 0;
+  function refreshLogs() {
+    if (document.hidden || Date.now() - lastLogRefresh < 60000) return;
+    if (logRequest) return logRequest;
+    logRequest = getRecentLiveLogs().then(logs => {
+      if (logs && logs.length) liveLogCache = logs;
+      lastLogRefresh = Date.now();
+    }).finally(() => { logRequest = null; });
+    return logRequest;
   }
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) void refreshLogs();
+  });
 
   function addLiveLog(){
-    if(!liveLogCache || !liveLogCache.length) return;
+    if(document.hidden || !liveLogCache || !liveLogCache.length) return;
 
     const item = pickSyncedLiveLog(liveLogCache);
     const el = document.createElement("div");
@@ -15270,12 +15270,11 @@ setTimeout(startLiveLogNeon, 1200);
 
   const RANK_GRAPH_LABELS = ["프로","강주력","주력","1군","2군","3군","4군","5군","6군"];
 
-  const LUNA_HOME_URL = "https://luna-site.jangseok7.workers.dev/#gunpyo";
   const LIVE_LOG_SCROLL_MS = 14000;
 
   function reloadGunpyoHome(){
-    window.location.href = LUNA_HOME_URL;
-    window.location.reload();
+    history.replaceState(history.state, "", "#gunpyo");
+    showGunpyo();
   }
 
   function openPasswordChangePopup(){
@@ -15986,26 +15985,35 @@ function top20ClubTotalGraph(rows){
     .slice(0,20);
 }
 
+let clubGraphCache = null;
+let clubGraphRequest = null;
+let clubGraphRenderVersion = 0;
+
+function loadClubGraphData() {
+  if (clubGraphCache && Date.now() < clubGraphCache.expires) return Promise.resolve(clubGraphCache.data);
+  if (clubGraphRequest) return clubGraphRequest;
+  clubGraphRequest = Promise.all([
+    sbSelect("team_members", q => q.select("team_name,nickname,total,selections,updated_at,created_at,views").not("team_name", "is", null)),
+    sbSelect("map_records", q => q.select("id,map_name,difficulty"))
+  ]).then(([teamRows, mapRows]) => {
+    const data = {
+      registerData: top10ClubRegisterRate(teamRows),
+      highRankData: top10ClubHighRank(teamRows),
+      growthData: top10ClubGrowth(teamRows, []),
+      preferMapData: top10PreferMaps(teamRows, mapRows),
+      totalClubData: top20ClubTotalGraph(teamRows)
+    };
+    clubGraphCache = { data, expires: Date.now() + 60000 };
+    return data;
+  }).finally(() => { clubGraphRequest = null; });
+  return clubGraphRequest;
+}
+
 async function openClubActivityGraph(){
-  try{
-    const teamRows = await sbSelect("team_members", q =>
-      q.select("team_name,nickname,total,selections,updated_at,created_at,views")
-        .not("team_name", "is", null)
-    );
-
-    // profiles.pin5 보호를 위해 프론트에서 profiles 전체 이력 조회는 하지 않습니다.
-    // 성장 그래프는 보안 RPC를 별도로 만들기 전까지 빈 데이터로 처리됩니다.
-    const profileRows = [];
-
-    const mapRows = await sbSelect("map_records", q =>
-      q.select("id,map_name,difficulty")
-    );
-
-    const registerData = top10ClubRegisterRate(teamRows);
-    const highRankData = top10ClubHighRank(teamRows);
-    const growthData = top10ClubGrowth(teamRows, profileRows);
-    const preferMapData = top10PreferMaps(teamRows, mapRows);
-    const totalClubData = top20ClubTotalGraph(teamRows);
+  const version = ++clubGraphRenderVersion;
+  try {
+    const { registerData, highRankData, growthData, preferMapData, totalClubData } = await loadClubGraphData();
+    if (version !== clubGraphRenderVersion) return;
 
     drawSimpleBarChart("clubRegisterRateCanvas", registerData, "#2563eb");
     drawSimpleBarChart("clubHighRankCanvas", highRankData, "#ef4444");
@@ -16018,6 +16026,7 @@ drawSimpleBarChart("preferL1Canvas", preferMapData.l1, "#ef4444");
     drawSimpleBarChart("clubTotalCanvas", totalClubData, "#8b5cf6");
 
   }catch(e){
+    if (version !== clubGraphRenderVersion) return;
     console.error(e);
     alert("그래프를 불러오지 못했습니다.");
   }
@@ -16283,6 +16292,21 @@ async function updateRealTopPercentByTotal(selectedTotal, selectedNickname, sele
   if(!boxEl || !textEl) return;
 
   const selectedNick = String(selectedNickname || "").trim();
+  function resetPercentDisplay() {
+    boxEl.style.setProperty("--percent-pos", "0.5");
+    textEl.innerHTML = "상위<br>- %";
+
+    if(badgeEl){
+      badgeEl.textContent = "-";
+      badgeEl.className = "";
+    }
+
+    if(subEl) subEl.textContent = "";
+  }
+  if (!selectedNick) {
+    resetPercentDisplay();
+    return;
+  }
 
   const rows = await sbSelect("team_members", q =>
     q.select("nickname,total").not("total", "is", null)
@@ -16306,16 +16330,8 @@ async function updateRealTopPercentByTotal(selectedTotal, selectedNickname, sele
 
   const myIndex = rankingList.findIndex(item => item.nickname === selectedNick);
 
-  if(myIndex < 0){
-    boxEl.style.setProperty("--percent-pos", "0.5");
-    textEl.innerHTML = "상위<br>- %";
-
-    if(badgeEl){
-      badgeEl.textContent = "-";
-      badgeEl.className = "";
-    }
-
-    if(subEl) subEl.textContent = "";
+  if (myIndex < 0) {
+    resetPercentDisplay();
     return;
   }
 
