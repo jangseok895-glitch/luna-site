@@ -8234,6 +8234,7 @@ function escMini4545(v){
 <!-- ===== 상단 메뉴 탭 ===== -->
 <div class="main-tabs">
   <button class="main-tab active" data-tab="gunpyo">군표</button>
+  <button class="main-tab" data-tab="memberShare">맴버군표공유</button>
   <button class="main-tab" data-tab="real">군실명제</button>
 <button class="main-tab" data-tab="matching">루칭방단체</button>
 <button class="main-tab" data-tab="eventTournament">
@@ -8578,6 +8579,22 @@ user-select:none;
   </div>
 
   <!-- ===== 게시판 본문 ===== -->
+<style>
+.main-tabs .main-tab[data-tab="memberShare"]{background:linear-gradient(135deg,#1853ae,#258dd0)!important}
+#memberSharePanel{padding:16px;color:#183655;background:white;border-radius:14px}
+#memberSharePanel label{display:block;margin:16px 0 6px;font-weight:bold}
+#memberMapQuery{width:min(100%,32rem);padding:10px;box-sizing:border-box}
+#memberMapChoices{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0;max-height:12rem;overflow:auto}
+#memberMapChoices button{background:#edf6ff;color:#164779;border:1px solid #acccea;border-radius:8px;padding:7px;cursor:pointer}
+#memberMapReport table{width:100%;border-collapse:collapse}
+#memberMapReport th,#memberMapReport td{padding:8px;text-align:left;border-bottom:1px solid #dce8f4}
+</style>
+<section id="memberSharePanel" class="hidden">
+<h2>맴버군표공유</h2><p id="memberShareRoster"></p>
+<div id="memberMapControls" hidden><label for="memberMapQuery">맵 검색</label>
+<input id="memberMapQuery" type="search" placeholder="맵 이름 또는 초성 입력">
+<div id="memberMapChoices"></div><div id="memberMapReport" aria-live="polite"></div></div>
+</section>
 <section id="matchDemo" class="hidden">
 <style>
 #matchDemo{max-width:960px;margin:14px auto 60px;padding:20px;background:#fff;color:#222e43;border:1px solid #dce1e9;border-radius:16px}
@@ -9913,6 +9930,7 @@ async function saveRealJpg() {
 }
 
 function setActiveTab(tabName){
+  document.getElementById("memberSharePanel").classList.toggle("hidden",tabName!=="memberShare");
   if(tabName!=="matching" && document.getElementById("mdDialog")?.open) document.getElementById("mdDialog").close();
   document.getElementById("matchDemo")?.classList.toggle("hidden",tabName!=="matching");
   document.querySelectorAll(".main-tab").forEach(btn => {
@@ -10460,7 +10478,8 @@ document.querySelectorAll(".main-tab").forEach(btn => {
   btn.addEventListener("click", () => {
     const tab = btn.dataset.tab;
 
-    if(tab === "matching") openMatchDemo();
+    if(tab === "memberShare") openMemberShare();
+    else if(tab === "matching") openMatchDemo();
     else if(tab === "gunpyo") showGunpyo();
     else if(tab === "real") showReal();
     else if(tab === "eventTournament") showBoard("eventTournament");
@@ -20112,6 +20131,76 @@ function rankedRoster(players){
  const priority=p=>order.includes(p.rank)?order.indexOf(p.rank):order.length;
  return [...players].sort((a,b)=>priority(a)-priority(b)||a.nick.localeCompare(b.nick,'ko'));
 }
+const rosterKey='luna.memberShare.v1';
+let sharedRoster;
+try{sharedRoster=JSON.parse(localStorage.getItem(rosterKey))}catch{}
+function rememberSharedRoster(team,players){
+ sharedRoster={team,players:players.map(({id,nick,rank})=>({id,nick,rank}))};
+ try{localStorage.setItem(rosterKey,JSON.stringify(sharedRoster))}catch{}
+}
+const shortRank=rank=>({프로:'프',강주력:'강',주력:'주'}[rank]||String(rank||'?').replace(/군$/,''));
+const mapQuery=$('memberMapQuery'),choices=$('memberMapChoices'),report=$('memberMapReport');
+let recordRequest, selectedMap;
+function mapMatches(name,query){
+ const compact=normName(name),term=normName(query);
+ if(!term)return false;
+ if(/^[ㄱ-ㅎ]+$/.test(term)){
+  const initials=compact.replace(/[가-힣]/g,ch=>'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ'[Math.floor((ch.charCodeAt(0)-44032)/588)]);
+  return initials.startsWith(term);
+ }
+ return compact.includes(term);
+}
+function renderMapChoices(){
+ choices.replaceChildren();report.replaceChildren();selectedMap=null;
+ const term=mapQuery.value.trim();
+ if(!term)return;
+ for(const row of SHEET_ROWS.filter(r=>mapMatches(r['맵이름'],term))){
+  const btn=document.createElement('button');
+  btn.type='button';btn.textContent=row['맵이름'];
+  btn.onclick=()=>showSharedMap(row);
+  choices.append(btn);
+ }
+ if(!choices.childElementCount)choices.textContent=SHEET_ROWS.length?'검색 결과가 없습니다.':'맵 목록을 불러오는 중입니다.';
+}
+mapQuery.oninput=renderMapChoices;
+window.addEventListener('luna-sheet-ready',()=>{if(mapQuery.value&&!selectedMap)renderMapChoices()});
+async function showSharedMap(row){
+ selectedMap=row;mapQuery.value=row['맵이름'];choices.replaceChildren();
+ const roster=sharedRoster,request=recordRequest;
+ report.textContent='선수 기록을 불러오는 중입니다.';
+ try{
+  const rows=await request;
+  if(selectedMap!==row||request!==recordRequest)return;
+  const lines=roster.players.map(p=>{
+   const data=rows.find(r=>'member-'+r.id===p.id);
+   const raw=typeof data?.selections==='string'?JSON.parse(data.selections):data?.selections;
+   const pick=getPickedForRow(raw,row);
+   const current=applyCurrentSeasonTier(rowKey(row),pick);
+   const time=pick?.savedTime||pick?.time;
+   return '<tr><td>'+escape(p.nick)+'</td><td>'+escape(current?.tier||'—')+'</td><td>'+escape(time|| (data?'기록 없음':'등록 정보 없음'))+'</td></tr>';
+  });
+  report.innerHTML='<h3>'+escape(row['맵이름'])+'</h3><table><thead><tr><th>선수</th><th>맵 군</th><th>군표 기록</th></tr></thead><tbody>'+lines.join('')+'</tbody></table>';
+ }catch{
+  if(selectedMap!==row||request!==recordRequest)return;
+  report.textContent='선수 기록을 불러오지 못했습니다. ';
+  const retry=document.createElement('button');retry.textContent='다시 조회';
+  retry.onclick=()=>{loadSharedRecords();showSharedMap(row)};report.append(retry);
+ }
+}
+function loadSharedRecords(){
+ const ids=sharedRoster.players.map(p=>String(p.id)).filter(id=>/^member-\d+$/.test(id)).map(id=>id.slice(7));
+ recordRequest=ids.length?sbSelect('team_members',q=>q.select('id,selections').in('id',ids)):Promise.resolve([]);
+ recordRequest.catch(()=>{});
+}
+window.openMemberShare=()=>{
+ showGunpyo();setActiveTab('memberShare');
+ $('gunpyoTopPanel').classList.add('hidden');$('gunpyoSection').classList.add('hidden');$('gunpyoTopBtns').style.display='none';
+ const ready=sharedRoster?.players?.length===4;
+ $('memberMapControls').hidden=!ready;mapQuery.value='';renderMapChoices();
+ $('memberShareRoster').textContent=ready?sharedRoster.team+' / '+sharedRoster.players.map(p=>p.nick+'['+shortRank(p.rank)+']').join('  '):'루칭방단체에서 선수 4명을 선택하고 공유하기를 눌러주세요.';
+ if(ready)loadSharedRecords();
+ refreshHeaderPush();
+};
 function shareLabel(p){return p.nick+' ['+(p.rank||'군 미확인')+']'}
 function shareBase(){
  let base=location.href;
@@ -20274,7 +20363,9 @@ root.onclick=async e=>{
  if(a==='copy'){
  const base=shareBase();if(!base)return;
  const checked=new Set([...$('mdAction').querySelectorAll('input:checked')].map(x=>x.value));
- const links=rankedRoster(g.players.filter(p=>checked.has(p.id))).slice(0,4).map(p=>{
+ const roster=rankedRoster(g.players.filter(p=>checked.has(p.id))).slice(0,4);
+ if(roster.length===4) rememberSharedRoster(g.name,roster);
+ const links=roster.map(p=>{
   const url=new URL(base);url.hash='';url.searchParams.set('matchPlayer',p.id);
   return shareLabel(p)+'\n'+url.href;
  }).join('\n');
