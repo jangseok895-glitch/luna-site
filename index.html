@@ -8588,14 +8588,19 @@ user-select:none;
 #memberMapChoices button{background:#edf6ff;color:#164779;border:1px solid #acccea;border-radius:8px;padding:7px;cursor:pointer}
 #shareCompose,#shareSubmit{background:#185eaa;color:white;font-weight:750;border:0;border-radius:8px;padding:9px 16px;cursor:pointer}
 #shareCompose{margin:0 0 12px}
-#shareComposer{width:min(560px,90vw);max-height:85vh;box-sizing:border-box;overflow:auto;padding:20px;border:1px solid #b8d1e7;border-radius:14px;color:#173755}
+#shareComposer{--gap:clamp(8px,1.6vw,20px);--top:min(calc(var(--header-offset) + 6px),25dvh);position:fixed;inset:var(--top) auto auto var(--gap);margin:0;width:min(830px,calc(100vw - 2 * var(--gap)));height:min(680px,calc(100dvh - var(--top) - var(--gap)));max-width:none;max-height:none;box-sizing:border-box;overflow:auto;padding:clamp(14px,2vw,24px);border:1px solid #b8d1e7;border-radius:14px;color:#173755}
+#shareComposer[open]{display:flex;flex-direction:column;gap:10px}
 #shareComposer::backdrop{background:#132c4780}
-#shareComposer h3{margin:0}
-.shareSelects{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-.shareSelects select{display:block;width:100%;margin-top:5px}
-#shareCandidates{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:4px;max-height:40vh;overflow:auto}
-#memberSharePanel #shareCandidates label{margin:0;padding:6px;background:#eff6fc;border-radius:4px}
+#shareComposer h3{margin:0;font-size:clamp(21px,2vw,25px)}
+.shareSelects{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(8px,2vw,18px)}
+#memberSharePanel .shareSelects label{margin:0;font-size:clamp(17px,1.8vw,20px)}
+#shareComposer select{display:block;width:100%;min-width:0;height:50px;box-sizing:border-box;margin-top:6px;padding:0 10px;font:inherit;font-weight:650;color:#173755;background:#fff;border:1px solid #90acc5;border-radius:8px}
+#shareCandidates{flex:1 1 auto;min-height:48px;display:grid;align-content:start;grid-template-columns:repeat(auto-fill,minmax(min(170px,100%),1fr));gap:6px;overflow:auto}
+#memberSharePanel #shareCandidates label{display:flex;align-items:center;gap:7px;margin:0;padding:9px;overflow-wrap:anywhere;background:#eff6fc;border-radius:6px}
+#shareCandidates input{width:17px;height:17px;flex:none;margin:0}
+#sharePostStatus{margin:0}
 .sharePostActions{display:flex;justify-content:flex-end;gap:8px}
+.sharePostActions button{min-height:44px}
 #shareSubmit:disabled{opacity:.5}
 #memberSharePanel h2{font-size:1.55rem;font-weight:900;letter-spacing:-.045em;margin:0 0 12px;color:#123b68}
 .shareHeading{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;margin-bottom:12px}
@@ -8607,6 +8612,7 @@ user-select:none;
 .shareCardHead,.shareCardMembers{display:flex;align-items:center;gap:8px}
 #memberShareRoster .shareSummary{display:flex;align-items:center;gap:10px;overflow-x:auto;white-space:nowrap;max-width:100%}
 #memberShareRoster .shareCard{min-width:0}
+.shareCode{flex:none;display:inline-block;padding:5px 9px;border:1px solid #a5bdd4;border-radius:4px;background:#f5f9fd;color:#234563;font-weight:700;font-variant-numeric:tabular-nums}
 .shareSummary .shareCardHead,.shareSummary .shareCardMembers,.shareSummary button{flex-shrink:0}
 .shareCardHead button::after{content:" ▸"}
 .shareCardHead button[aria-expanded="true"]::after{content:" ▾"}
@@ -20259,7 +20265,7 @@ async function syncPublicShares(){
   if(error)throw error;
   if(generation!==syncGeneration)return;
   const entries=(data||[]).map(e=>({id:e.id,created:Date.parse(e.shared_at),team:e.team,
-   players:e.players.map(p=>({...p,rank:p.total==null?'군 미확인':getRankNameFromTotal(p.total)}))}));
+   shareCode:e.share_code,players:e.players.map(p=>({...p,rank:p.total==null?'군 미확인':getRankNameFromTotal(p.total)}))}));
   $('shareSyncStatus').textContent='';
   if(JSON.stringify(entries)!==JSON.stringify(publicEntries)){
    publicEntries=entries;refreshShareHistory();
@@ -20375,7 +20381,12 @@ function refreshShareHistory(newest=false,requestedId){
   };
   members.innerHTML=entry.players.map(p=>sharedPlayerTag(p,entry.team)).join('');
   const summary=document.createElement('div');summary.className='shareSummary';
-  head.append(button);summary.append(head,members);group.append(summary);list.append(group);
+  head.append(button);summary.append(head,members);
+  if(entry.shareCode!=null){
+   const badge=document.createElement('span');badge.className='shareCode';
+   badge.textContent='고유번호 : '+entry.shareCode;summary.append(badge);
+  }
+  group.append(summary);list.append(group);
   if(open)group.append(controls);
  }
  controls.hidden=!next;
