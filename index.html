@@ -8586,6 +8586,17 @@ user-select:none;
 #memberMapQuery{width:min(100%,32rem);padding:10px;box-sizing:border-box}
 #memberMapChoices{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0;max-height:12rem;overflow:auto}
 #memberMapChoices button{background:#edf6ff;color:#164779;border:1px solid #acccea;border-radius:8px;padding:7px;cursor:pointer}
+#shareCompose,#shareSubmit{background:#185eaa;color:white;font-weight:750;border:0;border-radius:8px;padding:9px 16px;cursor:pointer}
+#shareCompose{margin:0 0 12px}
+#shareComposer{width:min(560px,90vw);max-height:85vh;box-sizing:border-box;overflow:auto;padding:20px;border:1px solid #b8d1e7;border-radius:14px;color:#173755}
+#shareComposer::backdrop{background:#132c4780}
+#shareComposer h3{margin:0}
+.shareSelects{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.shareSelects select{display:block;width:100%;margin-top:5px}
+#shareCandidates{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:4px;max-height:40vh;overflow:auto}
+#memberSharePanel #shareCandidates label{margin:0;padding:6px;background:#eff6fc;border-radius:4px}
+.sharePostActions{display:flex;justify-content:flex-end;gap:8px}
+#shareSubmit:disabled{opacity:.5}
 #memberSharePanel h2{font-size:1.55rem;font-weight:900;letter-spacing:-.045em;margin:0 0 12px;color:#123b68}
 .shareHeading{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;margin-bottom:12px}
 #memberSharePanel .shareHeading h2{margin:0}
@@ -8594,7 +8605,11 @@ user-select:none;
 #memberShareRoster .shareCard{border:1px solid #c8d9eb;border-radius:8px;padding:10px}
 #memberShareRoster .shareCard.isOpen{border-color:#4084b7}
 .shareCardHead,.shareCardMembers{display:flex;align-items:center;gap:8px}
-.shareCardMembers{flex-wrap:wrap;margin-top:6px}
+#memberShareRoster .shareSummary{display:flex;align-items:center;gap:10px;overflow-x:auto;white-space:nowrap;max-width:100%}
+#memberShareRoster .shareCard{min-width:0}
+.shareSummary .shareCardHead,.shareSummary .shareCardMembers,.shareSummary button{flex-shrink:0}
+.shareCardHead button::after{content:" ▸"}
+.shareCardHead button[aria-expanded="true"]::after{content:" ▾"}
 .shareCardHead button{background:#eef7ff;color:#124678;font-weight:700;border:1px solid #a1c7df;border-radius:6px;padding:5px 10px;cursor:pointer}
 #memberShareRoster strong{font-size:1.2rem;color:#124678;border-left:4px solid #267cc1;padding:4px 10px}
 .sharePlayerTag{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid #cfdeec;border-radius:8px;background:white;color:#163758;font-weight:750}
@@ -8613,7 +8628,13 @@ button.sharePlayerTag:hover,button.sharePlayerTag:focus-visible{border-color:#25
 #memberMapReport td.sharePick{background:#ad4128!important;color:white!important;box-shadow:inset 0 0 0 2px #842d19}
 </style>
 <section id="memberSharePanel" class="hidden">
-<div class="shareHeading"><h2>맴버군표공유</h2><span>*해당 공유자료는 24시간뒤 자동삭제 됩니다.</span></div><div id="memberShareRoster"></div>
+<div class="shareHeading"><h2>맴버군표공유</h2><span>*해당 공유자료는 24시간뒤 자동삭제 됩니다.</span></div><button type="button" id="shareCompose">맴버공유하기</button>
+<dialog id="shareComposer" aria-labelledby="shareComposerTitle">
+<h3 id="shareComposerTitle">맴버공유하기</h3>
+<div class="shareSelects"><label>클럽<select id="shareClub"></select></label><label>크루<select id="shareCrew"></select></label></div>
+<div id="shareCandidates"></div><p id="sharePostStatus" role="status"></p>
+<div class="sharePostActions"><button type="button" id="shareCancel">닫기</button><button type="button" id="shareSubmit" disabled>올리기 (0/4)</button></div>
+</dialog><div id="shareSyncStatus" role="status"></div><div id="memberShareRoster"></div>
 <div id="memberMapControls" hidden><label for="memberMapQuery">맵 검색</label>
 <input id="memberMapQuery" type="search" placeholder="맵 이름 또는 초성 입력">
 <div id="memberMapChoices"></div><div id="memberMapReport" aria-live="polite"></div></div>
@@ -20157,41 +20178,95 @@ function rankedRoster(players){
 const rosterKey='luna.memberShare.v1';
 const sharePrefix='luna.memberShare.entry.';
 const shareLifetime=24*60*60*1000;
-const temporaryShares=new Map();
-let sharedRoster, expiryTimer;
-function storeShare(entry){
- try{localStorage.setItem(sharePrefix+entry.id,JSON.stringify(entry))}
- catch{temporaryShares.set(entry.id,entry)}
+let sharedRoster,expiryTimer,publicEntries=[],syncGeneration=0,migration;
+async function publishShare(id,players,created){
+ const {error}=await sb.rpc('luna_publish_member_share',{
+  p_id:id,p_members:players.map(p=>String(p.id).replace(/^member-/,'')),
+  p_original_time:created?new Date(created).toISOString():null
+ });
+ if(error)throw error;
 }
-function rememberSharedRoster(team,players){
- const entry={id:uid(),created:Date.now(),team,players:players.map(({id,nick,rank})=>({id,nick,rank}))};
- storeShare(entry);refreshShareHistory(true);
+const composer=$('shareComposer'),postButton=$('shareSubmit');
+const teamMenus=[$('shareClub'),$('shareCrew')];
+let draftPlayers=[],postId,posting=false,composeSession=0;
+function updatePostSelection(){
+ const boxes=[...$('shareCandidates').querySelectorAll('input')];
+ const count=boxes.filter(box=>box.checked).length;
+ boxes.forEach(box=>box.disabled=posting||(!box.checked&&count>=4));
+ postButton.disabled=posting||count===0;
+ postButton.textContent=posting?'올리는 중…':'올리기 ('+count+'/4)';
 }
-function activeShares(){
- const entries=new Map(temporaryShares);
+function selectShareTeam(menu){
+ teamMenus.find(other=>other!==menu).value='';
+ const group=groups.find(g=>g.source===menu.value);
+ draftPlayers=rankedRoster((group?.players||[]).filter(p=>/^member-\d+$/.test(p.id)));
+ $('shareCandidates').innerHTML=draftPlayers.map(p=>'<label><input type="checkbox" value="'+escape(p.id)+'"> '+escape(shareLabel(p))+'</label>').join('');
+ $('sharePostStatus').textContent=group&&!draftPlayers.length?'실명제에 등록된 선수가 없습니다.':'';
+ postId=uid();updatePostSelection();
+}
+teamMenus.forEach(menu=>menu.onchange=()=>selectShareTeam(menu));
+$('shareCandidates').onchange=()=>{postId=uid();updatePostSelection()};
+$('shareCompose').onclick=async()=>{
+ const session=++composeSession;
+ draftPlayers=[];postId=uid();$('shareCandidates').replaceChildren();updatePostSelection();
+ teamMenus.forEach((menu,i)=>{menu.replaceChildren(new Option(i?'크루 선택':'클럽 선택',''));menu.disabled=true});
+ $('sharePostStatus').textContent='단체 목록을 불러오는 중입니다.';composer.showModal();
  try{
-  // The previous format did not store the time of sharing.
-  const old=JSON.parse(localStorage.getItem(rosterKey)||'null');
-  if(old?.players?.length===4){
-   const migrated={...old,id:'legacy',created:Date.now()};
-   if(!localStorage.getItem(sharePrefix+'legacy'))storeShare(migrated);
-   localStorage.removeItem(rosterKey);
+  if(!pending)pending=syncDirectory().finally(()=>pending=null);
+  await pending;
+  if(!composer.open||session!==composeSession)return;
+  for(const g of groups.filter(g=>g.source).sort((a,b)=>a.name.localeCompare(b.name,'ko'))){
+   const menu=teamMenus[kind(g)==='클럽'?0:1];
+   menu.add(new Option(g.name,g.source));
   }
-  for(const key of Object.keys(localStorage).filter(k=>k.startsWith(sharePrefix))){
-   const entry=JSON.parse(localStorage.getItem(key)||'null');
-   if(entry)entries.set(entry.id,entry);
+  teamMenus.forEach(menu=>menu.disabled=false);
+  $('sharePostStatus').textContent='단체를 선택하고 선수 1~4명을 체크해주세요.';
+ }catch{if(session===composeSession)$('sharePostStatus').textContent='단체 목록을 불러오지 못했습니다. 닫은 뒤 다시 열어주세요.'}
+};
+$('shareCancel').onclick=()=>composer.close();
+composer.oncancel=e=>{if(posting)e.preventDefault()};
+postButton.onclick=async()=>{
+ const selected=new Set([...$('shareCandidates').querySelectorAll('input:checked')].map(box=>box.value));
+ const roster=draftPlayers.filter(p=>selected.has(p.id));
+ if(posting||!roster.length||roster.length>4)return;
+ posting=true;teamMenus.forEach(menu=>menu.disabled=true);$('shareCancel').disabled=true;updatePostSelection();
+ try{
+  await publishShare(postId,roster);composer.close();
+  await syncPublicShares();refreshShareHistory(true);toast('맴버군표공유 게시판에 올렸습니다.');
+ }catch(error){$('sharePostStatus').textContent='등록 실패 · '+(error.message||'연결 상태를 확인하고 다시 시도해주세요.')}
+ finally{posting=false;teamMenus.forEach(menu=>menu.disabled=false);$('shareCancel').disabled=false;updatePostSelection()}
+};
+async function migrateLocalShares(){
+ const keys=Object.keys(localStorage).filter(k=>k.startsWith(sharePrefix)||k===rosterKey);
+ for(const k of keys){
+  let entry;
+  try{entry=JSON.parse(localStorage.getItem(k))}catch{continue}
+  if(!entry||entry.players?.length!==4)continue;
+  if(entry.created&&entry.created+shareLifetime<=Date.now()){localStorage.removeItem(k);continue}
+  if(!entry.players.every(p=>/^member-\d+$/.test(p.id)))continue;
+  if(!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(entry.id)){
+   entry.id=uid();entry.created=entry.created||Date.now();localStorage.setItem(k,JSON.stringify(entry));
   }
- }catch{}
- const active=[];
- for(const entry of entries.values()){
-  if(entry.created+shareLifetime>Date.now())active.push(entry);
-  else{
-   temporaryShares.delete(entry.id);
-   try{localStorage.removeItem(sharePrefix+entry.id)}catch{}
-  }
+  try{await publishShare(entry.id,entry.players,entry.created);localStorage.removeItem(k)}catch{continue}
  }
- return active.sort((a,b)=>b.created-a.created);
 }
+async function syncPublicShares(){
+ const generation=++syncGeneration;
+ try{
+  if(!migration)migration=migrateLocalShares().finally(()=>migration=null);
+  await migration;
+  const {data,error}=await sb.rpc('luna_list_member_shares');
+  if(error)throw error;
+  if(generation!==syncGeneration)return;
+  const entries=(data||[]).map(e=>({id:e.id,created:Date.parse(e.shared_at),team:e.team,
+   players:e.players.map(p=>({...p,rank:p.total==null?'군 미확인':getRankNameFromTotal(p.total)}))}));
+  $('shareSyncStatus').textContent='';
+  if(JSON.stringify(entries)!==JSON.stringify(publicEntries)){
+   publicEntries=entries;refreshShareHistory();
+  }
+ }catch{if(generation===syncGeneration)$('shareSyncStatus').textContent='공유 목록을 불러오지 못했습니다. 연결 상태와 공유 SQL 설치 여부를 확인해주세요.'}
+}
+function activeShares(){return publicEntries.filter(e=>e.created+shareLifetime>Date.now())}
 const shortRank=rank=>({프로:'프',강주력:'강',주력:'주'}[rank]||String(rank||'?').replace(/군$/,''));
 function sharedPlayerTag(p,team){
  const rank=escape(shortRank(p.rank));
@@ -20273,7 +20348,7 @@ function loadSharedRecords(){
 window.openMemberShare=()=>{
  showGunpyo();setActiveTab('memberShare');
  $('gunpyoTopPanel').classList.add('hidden');$('gunpyoSection').classList.add('hidden');$('gunpyoTopBtns').style.display='none';
- refreshShareHistory(true);
+ refreshShareHistory(true);syncPublicShares();
  refreshHeaderPush();
 };
 let shareCollapsed=false;
@@ -20288,18 +20363,19 @@ function refreshShareHistory(newest=false,requestedId){
   const group=document.createElement('div'),button=document.createElement('button');
   const open=entry===next;
   group.className='shareCard'+(open?' isOpen':'');
-  const head=document.createElement('div'),members=document.createElement('div'),team=document.createElement('strong');
+  const head=document.createElement('div'),members=document.createElement('div');
   head.className='shareCardHead';members.className='shareCardMembers';
-  button.type='button';button.textContent=open?'닫기':'열기';
+  button.type='button';button.textContent=entry.team;
   button.setAttribute('aria-expanded',String(open));
-  button.setAttribute('aria-label',entry.team+' 맵 검색 '+button.textContent);
+  button.setAttribute('aria-label',entry.team+' 맵 검색 '+(open?'닫기':'열기'));
   button.onclick=()=>{
    shareCollapsed=open;
    refreshShareHistory(false,entry.id);
    list.querySelectorAll('.shareCardHead button')[entries.indexOf(entry)]?.focus();
   };
-  team.textContent=entry.team;members.innerHTML=entry.players.map(p=>sharedPlayerTag(p,entry.team)).join('');
-  head.append(button,team);group.append(head,members);list.append(group);
+  members.innerHTML=entry.players.map(p=>sharedPlayerTag(p,entry.team)).join('');
+  const summary=document.createElement('div');summary.className='shareSummary';
+  head.append(button);summary.append(head,members);group.append(summary);list.append(group);
   if(open)group.append(controls);
  }
  controls.hidden=!next;
@@ -20312,10 +20388,11 @@ function refreshShareHistory(newest=false,requestedId){
  clearTimeout(expiryTimer);
  if(entries.length)expiryTimer=setTimeout(refreshShareHistory,Math.max(1,entries.at(-1).created+shareLifetime-Date.now()));
 }
-window.addEventListener('storage',event=>{
- if(event.key===null||event.key.startsWith(sharePrefix))refreshShareHistory(Boolean(event.newValue));
-});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshShareHistory()});
+function refreshVisibleShares(){
+ if(!document.hidden&&!$('memberSharePanel').classList.contains('hidden'))syncPublicShares();
+}
+document.addEventListener('visibilitychange',refreshVisibleShares);
+setInterval(refreshVisibleShares,30000);
 refreshShareHistory();
 function shareLabel(p){return p.nick+' ['+(p.rank||'군 미확인')+']'}
 function shareBase(){
@@ -20480,12 +20557,19 @@ root.onclick=async e=>{
  const base=shareBase();if(!base)return;
  const checked=new Set([...$('mdAction').querySelectorAll('input:checked')].map(x=>x.value));
  const roster=rankedRoster(g.players.filter(p=>checked.has(p.id))).slice(0,4);
- if(roster.length===4) rememberSharedRoster(g.name,roster);
+ if(b.disabled)return;
+ b.disabled=true;
  const links=roster.map(p=>{
   const url=new URL(base);url.hash='';url.searchParams.set('matchPlayer',p.id);
   return shareLabel(p)+'\n'+url.href;
  }).join('\n');
  try{await navigator.clipboard.writeText(links);b.textContent='링크 복사 완료'}catch{const t=document.createElement('textarea');t.value=links;$('mdAction').append(t);t.select();b.textContent='선택된 링크를 복사하세요'}
+ if(roster.length===4){
+  try{
+   await publishShare(uid(),roster);await syncPublicShares();toast('전체 공개 명단에 등록했습니다.');
+  }catch{alert('전체 공개 명단 등록에 실패했습니다. 공유 SQL 설치 여부와 연결 상태를 확인한 뒤 다시 시도해주세요.')}
+ }
+ b.disabled=false;
  }
 };
 root.onchange=e=>{if(!e.target.matches('#mdAction input[type=checkbox]'))return;
