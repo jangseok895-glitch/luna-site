@@ -8586,11 +8586,29 @@ user-select:none;
 #memberMapQuery{width:min(100%,32rem);padding:10px;box-sizing:border-box}
 #memberMapChoices{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0;max-height:12rem;overflow:auto}
 #memberMapChoices button{background:#edf6ff;color:#164779;border:1px solid #acccea;border-radius:8px;padding:7px;cursor:pointer}
-#memberMapReport table{width:100%;border-collapse:collapse}
-#memberMapReport th,#memberMapReport td{padding:8px;text-align:left;border-bottom:1px solid #dce8f4}
+#memberSharePanel h2{font-size:1.55rem;font-weight:900;letter-spacing:-.045em;margin:0 0 12px;color:#123b68}
+.shareHeading{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;margin-bottom:12px}
+#memberSharePanel .shareHeading h2{margin:0}
+.shareHeading span{color:#bb2431;font-weight:750;font-size:.92rem}
+#memberShareRoster{display:grid;gap:8px}
+#memberShareRoster button{width:100%;text-align:left;display:flex;flex-wrap:wrap;align-items:center;gap:8px;background:#fff;border:1px solid #c8d9eb;border-radius:8px;padding:8px;cursor:pointer}
+#memberShareRoster button[aria-expanded="true"]{background:#eef7ff;border-color:#4084b7}
+#memberShareRoster strong{font-size:1.2rem;color:#124678;border-left:4px solid #267cc1;padding:4px 10px}
+.sharePlayerTag{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid #cfdeec;border-radius:8px;background:white;color:#163758;font-weight:750}
+.sharePlayerTag b{display:inline-grid;place-items:center;min-width:1.55em;height:1.55em;padding:0 2px;border-radius:6px;background:#46627b;color:white;font-size:.85em}
+.sharePlayerTag [data-rank="프"]{background:#aa244e}.sharePlayerTag [data-rank="강"]{background:#803ba4}.sharePlayerTag [data-rank="주"]{background:#5048a5}
+.sharePlayerTag [data-rank="1"],.sharePlayerTag [data-rank="2"]{background:#236b9c}.sharePlayerTag [data-rank="3"],.sharePlayerTag [data-rank="4"]{background:#157369}
+#memberMapReport{min-width:0;margin-top:14px}
+#memberMapReport .shareScroll{overflow-x:auto}
+#memberMapReport table{width:100%;min-width:810px;border-collapse:separate;border-spacing:3px;table-layout:auto}
+#memberMapReport caption{text-align:left;padding:8px 0 3px}
+#memberMapReport th,#memberMapReport td{text-align:center;padding:6px;border-radius:5px;border:0;white-space:nowrap}
+#memberMapReport thead th{background:#eaf2fa;color:#315476;font-size:.85em}
+#memberMapReport tbody th,#memberMapReport td{background:#fff1b6;color:#43340f;font-weight:700}
+#memberMapReport td.sharePick{background:#ad4128;color:white;box-shadow:inset 0 0 0 2px #842d19}
 </style>
 <section id="memberSharePanel" class="hidden">
-<h2>맴버군표공유</h2><p id="memberShareRoster"></p>
+<div class="shareHeading"><h2>맴버군표공유</h2><span>*해당 공유자료는 24시간뒤 자동삭제 됩니다.</span></div><div id="memberShareRoster"></div>
 <div id="memberMapControls" hidden><label for="memberMapQuery">맵 검색</label>
 <input id="memberMapQuery" type="search" placeholder="맵 이름 또는 초성 입력">
 <div id="memberMapChoices"></div><div id="memberMapReport" aria-live="polite"></div></div>
@@ -20132,13 +20150,48 @@ function rankedRoster(players){
  return [...players].sort((a,b)=>priority(a)-priority(b)||a.nick.localeCompare(b.nick,'ko'));
 }
 const rosterKey='luna.memberShare.v1';
-let sharedRoster;
-try{sharedRoster=JSON.parse(localStorage.getItem(rosterKey))}catch{}
+const sharePrefix='luna.memberShare.entry.';
+const shareLifetime=24*60*60*1000;
+const temporaryShares=new Map();
+let sharedRoster, expiryTimer;
+function storeShare(entry){
+ try{localStorage.setItem(sharePrefix+entry.id,JSON.stringify(entry))}
+ catch{temporaryShares.set(entry.id,entry)}
+}
 function rememberSharedRoster(team,players){
- sharedRoster={team,players:players.map(({id,nick,rank})=>({id,nick,rank}))};
- try{localStorage.setItem(rosterKey,JSON.stringify(sharedRoster))}catch{}
+ const entry={id:uid(),created:Date.now(),team,players:players.map(({id,nick,rank})=>({id,nick,rank}))};
+ storeShare(entry);refreshShareHistory(true);
+}
+function activeShares(){
+ const entries=new Map(temporaryShares);
+ try{
+  // The previous format did not store the time of sharing.
+  const old=JSON.parse(localStorage.getItem(rosterKey)||'null');
+  if(old?.players?.length===4){
+   const migrated={...old,id:'legacy',created:Date.now()};
+   if(!localStorage.getItem(sharePrefix+'legacy'))storeShare(migrated);
+   localStorage.removeItem(rosterKey);
+  }
+  for(const key of Object.keys(localStorage).filter(k=>k.startsWith(sharePrefix))){
+   const entry=JSON.parse(localStorage.getItem(key)||'null');
+   if(entry)entries.set(entry.id,entry);
+  }
+ }catch{}
+ const active=[];
+ for(const entry of entries.values()){
+  if(entry.created+shareLifetime>Date.now())active.push(entry);
+  else{
+   temporaryShares.delete(entry.id);
+   try{localStorage.removeItem(sharePrefix+entry.id)}catch{}
+  }
+ }
+ return active.sort((a,b)=>b.created-a.created);
 }
 const shortRank=rank=>({프로:'프',강주력:'강',주력:'주'}[rank]||String(rank||'?').replace(/군$/,''));
+function sharedPlayerTag(p){
+ const rank=escape(shortRank(p.rank));
+ return '<span class="sharePlayerTag">'+escape(p.nick)+'<b data-rank="'+rank+'" aria-label="'+escape(p.rank)+'">'+rank+'</b></span>';
+}
 const mapQuery=$('memberMapQuery'),choices=$('memberMapChoices'),report=$('memberMapReport');
 let recordRequest, selectedMap;
 function mapMatches(name,query){
@@ -20176,10 +20229,15 @@ async function showSharedMap(row){
    const raw=typeof data?.selections==='string'?JSON.parse(data.selections):data?.selections;
    const pick=getPickedForRow(raw,row);
    const current=applyCurrentSeasonTier(rowKey(row),pick);
-   const time=pick?.savedTime||pick?.time;
-   return '<tr><td>'+escape(p.nick)+'</td><td>'+escape(current?.tier||'—')+'</td><td>'+escape(time|| (data?'기록 없음':'등록 정보 없음'))+'</td></tr>';
+   const cells=TIER_TIME_FIELDS.map(([tier,field])=>{
+    const active=current?.tier===tier;
+    return '<td'+(active?' class="sharePick" aria-label="'+escape(tier)+' 선택"':'')+'>'+(active?'✓ ':'')+escape(row[field]||'—')+'</td>';
+   }).join('');
+   const headers=TIER_TIME_FIELDS.map(([tier])=>'<th scope="col">'+escape(tier)+'</th>').join('');
+   const status=!data?' · 등록 정보 없음':!current?' · 선택 기록 없음':'';
+   return '<table><caption>'+sharedPlayerTag(p)+status+'</caption><thead><tr><th scope="col">맵</th>'+headers+'</tr></thead><tbody><tr><th scope="row">'+escape(row['맵이름'])+'</th>'+cells+'</tr></tbody></table>';
   });
-  report.innerHTML='<h3>'+escape(row['맵이름'])+'</h3><table><thead><tr><th>선수</th><th>맵 군</th><th>군표 기록</th></tr></thead><tbody>'+lines.join('')+'</tbody></table>';
+  report.innerHTML='<div class="shareScroll">'+lines.join('')+'</div>';
  }catch{
   if(selectedMap!==row||request!==recordRequest)return;
   report.textContent='선수 기록을 불러오지 못했습니다. ';
@@ -20195,12 +20253,40 @@ function loadSharedRecords(){
 window.openMemberShare=()=>{
  showGunpyo();setActiveTab('memberShare');
  $('gunpyoTopPanel').classList.add('hidden');$('gunpyoSection').classList.add('hidden');$('gunpyoTopBtns').style.display='none';
- const ready=sharedRoster?.players?.length===4;
- $('memberMapControls').hidden=!ready;mapQuery.value='';renderMapChoices();
- $('memberShareRoster').textContent=ready?sharedRoster.team+' / '+sharedRoster.players.map(p=>p.nick+'['+shortRank(p.rank)+']').join('  '):'루칭방단체에서 선수 4명을 선택하고 공유하기를 눌러주세요.';
- if(ready)loadSharedRecords();
+ refreshShareHistory(true);
  refreshHeaderPush();
 };
+function refreshShareHistory(newest=false){
+ const entries=activeShares(),list=$('memberShareRoster'),controls=$('memberMapControls');
+ const next=(!newest&&entries.find(entry=>entry.id===sharedRoster?.id))||entries[0];
+ const changed=next?.id!==sharedRoster?.id;
+ sharedRoster=next;
+ list.replaceChildren();
+ for(const entry of entries){
+  const group=document.createElement('div'),button=document.createElement('button');
+  button.type='button';button.setAttribute('aria-expanded',String(entry===next));
+  button.innerHTML='<strong>'+escape(entry.team)+'</strong>'+entry.players.map(sharedPlayerTag).join('');
+  button.onclick=()=>{sharedRoster=entry;mapQuery.value='';renderMapChoices();loadSharedRecords();refreshShareHistory()};
+  group.append(button);list.append(group);
+  if(entry===next)group.append(controls);
+ }
+ controls.hidden=!next;
+ if(!next){
+  list.textContent='루칭방단체에서 선수 4명을 선택하고 공유하기를 눌러주세요.';
+  list.after(controls);
+ }
+ if(changed||newest){
+  mapQuery.value='';renderMapChoices();recordRequest=null;
+  if(next&&!$('memberSharePanel').classList.contains('hidden'))loadSharedRecords();
+ }
+ clearTimeout(expiryTimer);
+ if(entries.length)expiryTimer=setTimeout(refreshShareHistory,Math.max(1,entries.at(-1).created+shareLifetime-Date.now()));
+}
+window.addEventListener('storage',event=>{
+ if(event.key===null||event.key.startsWith(sharePrefix))refreshShareHistory(Boolean(event.newValue));
+});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshShareHistory()});
+refreshShareHistory();
 function shareLabel(p){return p.nick+' ['+(p.rank||'군 미확인')+']'}
 function shareBase(){
  let base=location.href;
